@@ -631,6 +631,9 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                     </div>
                     <div className="admin-header-actions">
                         <span>{isLoadingWeddings ? 'Loading...' : saveStatus}</span>
+                        {isConfigured && import.meta.env.VITE_WHATSAPP_TEST_ENABLED === 'true' && (
+                            <a href="/admin/whatsapp-test">WhatsApp test</a>
+                        )}
                         <button type="button" onClick={refreshData}>
                             {dataSource === 'supabase' ? 'Refresh Data' : 'Refresh Fallback Data'}
                         </button>

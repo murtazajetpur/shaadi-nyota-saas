@@ -10,6 +10,7 @@ import InviteExperience from './components/InviteExperience';
 import MarketingHome from './components/MarketingHome';
 import MarketingEnvelopePreview from './components/MarketingEnvelopePreview';
 import WeddingDesignPreviews from './components/WeddingDesignPreviews';
+import WhatsAppTestPage from './components/WhatsAppTestPage';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import {
   defaultWeddingSlug,
@@ -740,7 +741,7 @@ function PublicInviteRoute({
 }
 
 function AppRoutes() {
-  const { user, profile, loading, profileLoading, profileError, isConfigured, signOut, refreshProfile } = useAuth();
+  const { user, session, profile, loading, profileLoading, profileError, isConfigured, signOut, refreshProfile } = useAuth();
   const pathParts = window.location.pathname.split('/').filter(Boolean);
   const firstSegment = pathParts[0];
   const secondSegment = pathParts[1];
@@ -843,6 +844,9 @@ function AppRoutes() {
           }}>Sign Out</button>}
         />
       );
+    }
+    if (secondSegment === 'whatsapp-test' && import.meta.env.VITE_WHATSAPP_TEST_ENABLED === 'true' && session) {
+      return <WhatsAppTestPage accessToken={session.access_token} />;
     }
     if (secondSegment === 'weddings') {
       const weddingId = pathParts[2];

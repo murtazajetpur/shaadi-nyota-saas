@@ -1,0 +1,17 @@
+.whatsapp-test-steps,
+.whatsapp-test-history {
+    display: grid;
+    gap: 10px;
+    padding-inline-start: 24px;
+}
+
+.whatsapp-test-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.whatsapp-test-card button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
