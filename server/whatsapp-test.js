@@ -1,11 +1,13 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
+import { Pool } from 'pg';
 
 const deliveryEvents = ['sent', 'delivered', 'read', 'failed'];
 const inviteUrl = 'https://www.shaadinyota.com/templates/classic-envelope';
 const conversationWindowMs = 24 * 60 * 60 * 1000;
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const supabaseOptions = { auth: { persistSession: false, autoRefreshToken: false } };
+let pool;
 
 export function readConfig(env) {
   const {
@@ -18,22 +20,24 @@ export function readConfig(env) {
     WHATSAPP_TEST_ACCESS_TOKEN: accessToken,
     WHATSAPP_TEST_APP_SECRET: appSecret,
     WHATSAPP_TEST_VERIFY_TOKEN: verifyToken,
-    WHATSAPP_TEST_SUPABASE_SERVICE_ROLE_KEY: serviceKey,
-    WHATSAPP_TEST_SUPABASE_URL: supabaseUrl,
-    VITE_SUPABASE_URL: publicSupabaseUrl,
+    WHATSAPP_TEST_DB_POOLER_HOST: dbHost,
+    WHATSAPP_TEST_DB_PASSWORD: dbPassword,
+    WHATSAPP_TEST_DB_CA_PEM: dbCa,
+    VITE_SUPABASE_URL: supabaseUrl,
     VITE_SUPABASE_ANON_KEY: anonKey,
   } = env;
 
   if (environment !== 'preview' || enabled !== 'true') return null;
+  const projectRef = supabaseUrl?.match(/^https:\/\/([a-z0-9]+)\.supabase\.co\/?$/)?.[1];
   if (!/^\d+$/.test(senderId ?? '') || !/^\d+$/.test(accountId ?? '')
     || !/^\+[1-9]\d{7,14}$/.test(recipient ?? '') || !uuidPattern.test(operatorId ?? '')
-    || !accessToken || !appSecret || !verifyToken || !serviceKey || !supabaseUrl || !anonKey
-    || publicSupabaseUrl !== supabaseUrl) {
+    || !accessToken || !appSecret || !verifyToken || !anonKey || !projectRef || !dbPassword
+    || !/^[a-z0-9-]+\.pooler\.supabase\.com$/.test(dbHost ?? '')) {
     return null;
   }
   return {
     senderId, accountId, recipient, operatorId, accessToken, appSecret, verifyToken,
-    serviceKey, supabaseUrl, anonKey,
+    supabaseUrl, anonKey, projectRef, dbHost, dbPassword, dbCa,
   };
 }
 
@@ -54,7 +58,22 @@ export function hasValidSignature(raw, signature, appSecret) {
 }
 
 export function connectDatabase(config) {
-  return createClient(config.supabaseUrl, config.serviceKey, supabaseOptions);
+  if (!pool) {
+    pool = new Pool({
+      host: config.dbHost,
+      port: 6543,
+      database: 'postgres',
+      user: `shaadi_whatsapp_test.${config.projectRef}`,
+      password: config.dbPassword,
+      ssl: { rejectUnauthorized: true, ...(config.dbCa ? { ca: config.dbCa } : {}) },
+      max: 1,
+      connectionTimeoutMillis: 5000,
+      query_timeout: 5000,
+      allowExitOnIdle: true,
+    });
+    pool.on('error', () => console.error('WhatsApp test database connection closed unexpectedly.'));
+  }
+  return pool;
 }
 
 export async function verifyOperator(request, config) {
@@ -85,37 +104,37 @@ function errorCode(code) {
   return Number.isSafeInteger(code) && code > 0 && code <= 2147483647 ? code : null;
 }
 
-function scoped(db, config, table) {
-  return db.from(table).select().eq('sender_id', config.senderId).eq('recipient', config.recipient);
-}
-
-function rows(result) {
-  if (result.error) throw new Error('WhatsApp test database operation failed.');
-  return result.data;
-}
-
 async function contactState(db, config) {
-  const [received, stop] = await Promise.all([
-    scoped(db, config, 'whatsapp_test_events').eq('event', 'received')
-      .order('event_at', { ascending: false }).limit(1).maybeSingle(),
-    scoped(db, config, 'whatsapp_test_events').eq('event', 'stop').limit(1).maybeSingle(),
-  ]);
-  const lastReply = rows(received)?.event_at ?? null;
+  const { rows: [state] } = await db.query(`
+    select max(event_at) filter (where event = 'received') as last_reply,
+           coalesce(bool_or(event = 'stop'), false) as opted_out
+    from shaadi_whatsapp_test.events
+    where sender_id = $1 and recipient = $2 and event in ('received', 'stop')
+  `, [config.senderId, config.recipient]);
+  const lastReply = state.last_reply?.getTime();
   return {
-    optedOut: Boolean(rows(stop)),
-    chatOpen: Boolean(lastReply && Date.now() - Date.parse(lastReply) < conversationWindowMs),
+    optedOut: state.opted_out,
+    chatOpen: Boolean(lastReply && Date.now() - lastReply < conversationWindowMs),
   };
 }
 
 export async function getTestState(db, config) {
   const [contact, result] = await Promise.all([
     contactState(db, config),
-    scoped(db, config, 'whatsapp_test_sends').order('created_at', { ascending: false }).limit(15),
+    db.query(`
+      select id, kind, provider_id, state, error_code, created_at
+      from shaadi_whatsapp_test.sends
+      where sender_id = $1 and recipient = $2
+      order by created_at desc limit 15
+    `, [config.senderId, config.recipient]),
   ]);
-  const sends = rows(result);
+  const sends = result.rows;
   const providerIds = sends.map((send) => send.provider_id).filter(Boolean);
-  const events = providerIds.length === 0 ? [] : rows(await scoped(db, config, 'whatsapp_test_events')
-    .in('provider_id', providerIds).in('event', deliveryEvents));
+  const events = providerIds.length === 0 ? [] : (await db.query(`
+    select provider_id, event, error_code
+    from shaadi_whatsapp_test.events
+    where sender_id = $1 and recipient = $2 and provider_id = any($3) and event = any($4)
+  `, [config.senderId, config.recipient, providerIds, deliveryEvents])).rows;
   const messages = sends.map((send) => {
     const updates = events.filter((event) => event.provider_id === send.provider_id);
     // Keep confirmed delivery/read when Meta retries an earlier status.
@@ -126,7 +145,7 @@ export async function getTestState(db, config) {
       kind: send.kind,
       state: status?.event ?? send.state,
       errorCode: status?.error_code ?? send.error_code,
-      createdAt: send.created_at,
+      createdAt: send.created_at.toISOString(),
     };
   });
   return { ...contact, messages, recipientLastFour: config.recipient.slice(-4), inviteUrl };
@@ -176,15 +195,17 @@ function sendBlock(contact, kind) {
 export async function sendTestMessage(db, config, kind, requestId = randomUUID()) {
   const reason = sendBlock(await contactState(db, config), kind);
   if (reason) return { blocked: reason };
-  const reservation = await db.from('whatsapp_test_sends').insert({
-    id: requestId, sender_id: config.senderId, recipient: config.recipient, kind,
-  });
-  if (reservation.error?.code === '23505') return { duplicate: true };
-  rows(reservation);
+  const reservation = await db.query(`
+    insert into shaadi_whatsapp_test.sends (id, sender_id, recipient, kind)
+    values ($1, $2, $3, $4) on conflict do nothing
+  `, [requestId, config.senderId, config.recipient, kind]);
+  if (reservation.rowCount === 0) return { duplicate: true };
 
   const recheck = sendBlock(await contactState(db, config), kind);
   const outcome = recheck ? { state: 'cancelled' } : await submitToMeta(config, kind);
-  rows(await db.from('whatsapp_test_sends').update(outcome).eq('id', requestId));
+  await db.query(`
+    update shaadi_whatsapp_test.sends set state = $1, provider_id = $2, error_code = $3 where id = $4
+  `, [outcome.state, outcome.provider_id ?? null, outcome.error_code ?? null, requestId]);
   return recheck ? { blocked: recheck } : {};
 }
 
@@ -195,9 +216,14 @@ export function isManualSend(body) {
 
 async function saveEvents(db, events) {
   if (events.length === 0) return;
-  rows(await db.from('whatsapp_test_events').upsert(events, {
-    onConflict: 'sender_id,recipient,provider_id,event', ignoreDuplicates: true,
-  }));
+  await db.query(`
+    insert into shaadi_whatsapp_test.events (sender_id, recipient, provider_id, event, event_at, user_id, error_code)
+    select sender_id, recipient, provider_id, event, event_at, user_id, error_code
+    from jsonb_to_recordset($1::jsonb)
+      as incoming(sender_id text, recipient text, provider_id text, event text,
+                  event_at timestamptz, user_id text, error_code integer)
+    on conflict do nothing
+  `, [JSON.stringify(events)]);
 }
 
 function buildEvent(config, item, event, userId) {
@@ -236,9 +262,11 @@ export async function recordWebhook(db, config, payload) {
     if (message.from && digits(message.from) !== recipient) continue;
     if (!message.from) {
       if (typeof message.from_user_id !== 'string') continue;
-      const prior = rows(await scoped(db, config, 'whatsapp_test_events')
-        .eq('user_id', message.from_user_id).limit(1).maybeSingle());
-      if (!prior) continue;
+      const prior = await db.query(`
+        select 1 from shaadi_whatsapp_test.events
+        where sender_id = $1 and recipient = $2 and user_id = $3 limit 1
+      `, [config.senderId, config.recipient, message.from_user_id]);
+      if (prior.rowCount === 0) continue;
     }
     const stop = message.type === 'text' && /^(stop(?: all)?|unsubscribe|opt[ -]?out)[.!]?$/i.test(message.text?.body?.trim() ?? '');
     const event = buildEvent(config, message, stop ? 'stop' : 'received', message.from_user_id);
@@ -246,11 +274,13 @@ export async function recordWebhook(db, config, payload) {
   }
   await saveEvents(db, incoming);
   if (!incoming.some((event) => event.event === 'received')) return;
-  const priorInvite = rows(await scoped(db, config, 'whatsapp_test_sends')
-    .eq('kind', 'invite').eq('state', 'accepted')
-    .order('created_at', { ascending: true }).limit(1).maybeSingle());
+  const { rows: [priorInvite] } = await db.query(`
+    select created_at from shaadi_whatsapp_test.sends
+    where sender_id = $1 and recipient = $2 and kind = 'invite' and state = 'accepted'
+    order by created_at limit 1
+  `, [config.senderId, config.recipient]);
   if (!priorInvite) return;
-  const firstInviteSecond = Math.floor(Date.parse(priorInvite.created_at) / 1000);
+  const firstInviteSecond = Math.floor(priorInvite.created_at.getTime() / 1000);
   const receivedAfterInvite = incoming.some((event) => event.event === 'received'
     && Date.parse(event.event_at) / 1000 >= firstInviteSecond);
   if (receivedAfterInvite) await sendTestMessage(db, config, 'reply');
