@@ -699,6 +699,7 @@ export default function MarketingHome() {
           <a href="#sections">Sections</a>
           <a href="#pricing">Pricing</a>
           <a href="/login">Login</a>
+          <a href="/privacy-policy">Privacy Policy</a>
           <a href={contactUrl} target="_blank" rel="noreferrer">Contact</a>
         </nav>
         <small>&copy; {new Date().getFullYear()} Shaadi Nyota. All rights reserved.</small>

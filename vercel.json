@@ -7,6 +7,10 @@
     },
     "rewrites": [
         {
+            "source": "/privacy-policy",
+            "destination": "/privacy-policy.html"
+        },
+        {
             "source": "/:slug/invite/:guestCode",
             "destination": "/api/invite-preview?slug=:slug&guestCode=:guestCode"
         },
