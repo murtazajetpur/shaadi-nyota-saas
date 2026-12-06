@@ -1,0 +1,21 @@
+.whatsapp-pilot {
+  display: grid;
+  gap: 12px;
+}
+
+.whatsapp-pilot-consent,
+.whatsapp-pilot-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.whatsapp-pilot-history {
+  padding-inline-start: 24px;
+}
+
+.whatsapp-pilot button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

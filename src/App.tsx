@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Clock3, Link2Off, ShieldAlert } from 'lucide-react';
 import './App.css';
 import Admin from './components/Admin';
+import WhatsAppPilotPage from './components/WhatsAppPilotPage';
 import AuthPage from './components/AuthPage';
 import PasswordRecoveryPage from './components/PasswordRecoveryPage';
 import CreateWeddingPage from './components/CreateWeddingPage';
@@ -740,7 +741,7 @@ function PublicInviteRoute({
 }
 
 function AppRoutes() {
-  const { user, profile, loading, profileLoading, profileError, isConfigured, signOut, refreshProfile } = useAuth();
+  const { user, session, profile, loading, profileLoading, profileError, isConfigured, signOut, refreshProfile } = useAuth();
   const pathParts = window.location.pathname.split('/').filter(Boolean);
   const firstSegment = pathParts[0];
   const secondSegment = pathParts[1];
@@ -843,6 +844,9 @@ function AppRoutes() {
           }}>Sign Out</button>}
         />
       );
+    }
+    if (secondSegment === 'whatsapp-pilot' && session?.access_token) {
+      return <WhatsAppPilotPage accessToken={session.access_token} />;
     }
     if (secondSegment === 'weddings') {
       const weddingId = pathParts[2];
