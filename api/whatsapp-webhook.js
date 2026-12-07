@@ -1,10 +1,13 @@
 import {
-  connectDatabase, hasValidSignature, json, matchesSecret, readConfig, recordWebhook,
+  connectDatabase, hasValidSignature, json, matchesSecret, readConfig, readProductionConfig, recordWebhook,
 } from '../server/whatsapp-pilot.js';
+import { readDashboardSettings, recordDashboardWebhook } from '../server/whatsapp-dashboard.js';
 
 export default {
   async fetch(request) {
-    const config = readConfig(process.env);
+    const pilot = readConfig(process.env);
+    const dashboard = readDashboardSettings(process.env);
+    const config = dashboard ? readProductionConfig(process.env) : pilot;
     if (!config) return json({ error: 'The production WhatsApp pilot is unavailable.' }, 404);
 
     if (request.method === 'GET') {
@@ -30,7 +33,9 @@ export default {
       return json({ error: 'Invalid webhook payload.' }, 400);
     }
     try {
-      await recordWebhook(connectDatabase(config), config, payload);
+      const db = connectDatabase(config);
+      if (dashboard) await recordDashboardWebhook(db, payload);
+      if (pilot) await recordWebhook(db, pilot, payload);
       return json({ received: true });
     } catch (error) {
       console.error('WhatsApp pilot webhook failed:', error instanceof Error ? error.name : 'unknown');

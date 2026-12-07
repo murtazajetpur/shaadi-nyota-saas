@@ -4,16 +4,24 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { Pool } from 'pg';
 import operatorEndpoint from '../api/whatsapp-pilot.js';
+import dashboardEndpoint from '../api/whatsapp-dashboard.js';
 import webhookEndpoint from '../api/whatsapp-webhook.js';
 import { readConfig } from '../server/whatsapp-pilot.js';
 
 const operator = '6c7028a0-809b-4149-836e-7a29125f7612';
 const sender = '1498882086631946';
+const otherOwner = '65132207-8e6e-4dd5-aad7-e1b6dce02c00';
+const weddingId = '32e3a724-a1d1-43c0-9dc2-b9c5a8e058da';
+const otherWeddingId = 'db2ed151-2cd4-4adb-9a54-fa95d54d5580';
+const guestId = '8ad2b084-5cff-4e89-9820-a075dec5ba95';
+const otherGuestId = 'ff3ba9ec-60be-4545-9dac-0c230e591040';
 const account = '4530886293895206';
 const buttonUrl = 'https://www.shaadinyota.com/{{1}}';
 const phone = '12025550123';
 const testEnv = {
   VERCEL_ENV: 'production',
+  WHATSAPP_DASHBOARD_WEDDING_IDS: weddingId + ',' + otherWeddingId,
+  WHATSAPP_DASHBOARD_DAILY_LIMIT: '5',
   WHATSAPP_PILOT_ENABLED: 'true',
   WHATSAPP_ACCESS_TOKEN: 'fake-access-token',
   WHATSAPP_APP_SECRET: 'fake-app-secret',
@@ -31,7 +39,7 @@ const testEnv = {
 const dbPort = Number(process.env.WHATSAPP_PILOT_LOCAL_PG_PORT);
 const withDb = { skip: !dbPort && 'Use an empty local PostgreSQL cluster with WHATSAPP_PILOT_LOCAL_PG_PORT.' };
 const conn = { host: '127.0.0.1', port: dbPort, database: 'postgres', max: 1 };
-const query = Pool.prototype.query;
+const connect = Pool.prototype.connect;
 let owner;
 let runner;
 
@@ -44,13 +52,19 @@ before(async () => {
     create role anon nologin;
     create role authenticated nologin;
     create role service_role nologin bypassrls;
-    create table public.guests (id integer);
+    create table public.profiles (id uuid primary key);
+    create table public.weddings (id uuid primary key);
+    create table public.guests (id uuid primary key, wedding_id uuid not null references public.weddings(id));
+    insert into public.profiles values ('${operator}'), ('${otherOwner}');
+    insert into public.weddings values ('${weddingId}'), ('${otherWeddingId}');
+    insert into public.guests values ('${guestId}', '${weddingId}'), ('${otherGuestId}', '${otherWeddingId}');
     grant select on public.guests to public;
   `);
   await assert.rejects(owner.query(migration), /would have access to existing application data/);
   await owner.query('rollback; revoke select on public.guests from public;');
   await owner.query(migration);
   await owner.query(migration);
+  await owner.query(await readFile(new URL('../supabase/add_whatsapp_dashboard_sending.sql', import.meta.url), 'utf8'));
   const role = await owner.query("select rolcanlogin from pg_roles where rolname = 'shaadi_whatsapp_pilot'");
   assert.equal(role.rows[0].rolcanlogin, false);
   await owner.query('alter role shaadi_whatsapp_pilot login');
@@ -92,8 +106,10 @@ function action(consentConfirmed = true) {
 }
 
 async function setup(context) {
-  await owner.query('truncate shaadi_whatsapp_pilot.sends, shaadi_whatsapp_pilot.events');
-  context.mock.method(Pool.prototype, 'query', (...args) => query.apply(runner, args));
+  await owner.query('truncate shaadi_whatsapp_pilot.sends, shaadi_whatsapp_pilot.events, shaadi_whatsapp_pilot.dashboard_invites, shaadi_whatsapp_pilot.sender_opt_outs, shaadi_whatsapp_pilot.dashboard_send_quota');
+  context.mock.method(Pool.prototype, 'connect', function (...args) {
+    return connect.apply(this === owner || this === runner ? this : runner, args);
+  });
   const oldValues = Object.fromEntries(Object.keys(testEnv).map((key) => [key, process.env[key]]));
   Object.assign(process.env, testEnv);
   context.after(() => {
@@ -128,7 +144,22 @@ async function setup(context) {
     assert.equal(url.hostname, 'testproject.supabase.co');
     const token = new Headers(options.headers).get('authorization');
     if (url.pathname === '/auth/v1/user') {
-      return Response.json({ id: token === 'Bearer wrong-user' ? randomUUID() : operator });
+      const id = token === 'Bearer wrong-user' ? randomUUID() : token === 'Bearer other-owner' ? otherOwner : operator;
+      return Response.json({ id });
+    }
+    if (url.pathname === '/rest/v1/weddings') {
+      const id = url.searchParams.get('id')?.slice(3);
+      const ownerId = id === weddingId ? operator : otherOwner;
+      return Response.json([{
+        id, owner_id: ownerId, slug: 'test-wedding', status: 'published',
+        payment_status: 'paid', package_type: 'rsvp', display_name: 'Aisha and Rohan',
+      }]);
+    }
+    if (url.pathname === '/rest/v1/guests') {
+      const id = url.searchParams.get('id')?.slice(3);
+      const wedding = url.searchParams.get('wedding_id')?.slice(3);
+      const belongs = (id === guestId && wedding === weddingId) || (id === otherGuestId && wedding === otherWeddingId);
+      return Response.json(belongs ? [{ id, guest_name: 'Test guest', phone: '+' + phone, invite_code: 'guest-123' }] : []);
     }
     assert.equal(url.pathname, '/rest/v1/rpc/is_admin');
     return Response.json(token === 'Bearer operator-token');
@@ -237,4 +268,81 @@ test('A mismatched template blocks sending, a rejection permits retry, and an am
   assert.equal(unconfirmed.messages[0].state, 'unconfirmed');
   await sendRequest(action());
   assert.equal(sent.length, 2);
+});
+
+function dashboardRequest(data, { id = weddingId, token = 'operator-token' } = {}) {
+  return dashboardEndpoint.fetch(new Request('https://www.shaadinyota.com/api/whatsapp-dashboard?weddingId=' + id, {
+    method: data ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + token },
+    body: data && JSON.stringify(data),
+  }));
+}
+
+function dashboardInvite(id = guestId) {
+  return { guestId: id, phone: '+' + phone, consentConfirmed: true, requestId: randomUUID() };
+}
+
+test('Dashboard sending checks rollout, ownership, consent and saved contact details', withDb, async (context) => {
+  const { sent } = await setup(context);
+  assert.equal((await dashboardRequest(null, { id: randomUUID() })).status, 404);
+  assert.equal((await dashboardRequest(null, { token: 'other-owner' })).status, 403);
+  assert.equal((await dashboardRequest({ ...dashboardInvite(), consentConfirmed: false })).status, 400);
+  assert.equal((await dashboardRequest(dashboardInvite(otherGuestId))).status, 409);
+  assert.equal((await dashboardRequest({ ...dashboardInvite(), phone: '+12025550124' })).status, 409);
+  assert.equal(sent.length, 0);
+  await assert.rejects(async () => {
+    const dbClient = await owner.connect();
+    try {
+      await dbClient.query('set role authenticated');
+      await dbClient.query('select * from shaadi_whatsapp_pilot.dashboard_invites');
+    } finally {
+      await dbClient.query('reset role');
+      dbClient.release();
+    }
+  }, { code: '42501' });
+});
+
+test('Dashboard sends once, reconciles a late receipt, and honours a BSUID opt-out across weddings', withDb, async (context) => {
+  const { provider, sent } = await setup(context);
+  provider.statusCode = 503;
+  const first = dashboardInvite();
+  const responses = await Promise.all([dashboardRequest(first), dashboardRequest(dashboardInvite())]);
+  assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 409]);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, phone);
+  assert.equal(sent[0].template.components[1].parameters[0].text, 'test-wedding/invite/guest-123');
+  assert.match(sent[0].biz_opaque_callback_data, /^dashboard-invite:/);
+
+  const saved = await owner.query('select consent_confirmed_by, state from shaadi_whatsapp_pilot.dashboard_invites');
+  assert.equal(saved.rows[0].consent_confirmed_by, operator);
+  assert.equal(saved.rows[0].state, 'unconfirmed');
+
+  const receipt = (status) => ({
+    id: 'wamid-dashboard', status, recipient_id: phone, recipient_user_id: 'US.sample',
+    biz_opaque_callback_data: sent[0].biz_opaque_callback_data, timestamp: timestamp(),
+  });
+  await eventRequest({ statuses: [receipt('read')] });
+  await eventRequest({ statuses: [receipt('sent'), receipt('delivered')] });
+  const outcome = await (await dashboardRequest()).json();
+  assert.equal(outcome.invites[0].state, 'read');
+  assert.equal(outcome.invites[0].blocksRetry, true);
+
+  process.env.WHATSAPP_DASHBOARD_DAILY_LIMIT = '0';
+  await eventRequest({ messages: [{ ...message('dashboard-stop', 'STOP'), from: undefined }] });
+  process.env.WHATSAPP_DASHBOARD_DAILY_LIMIT = '5';
+  const second = await dashboardRequest(dashboardInvite(otherGuestId), { id: otherWeddingId, token: 'other-owner' });
+  assert.equal(second.status, 409);
+  assert.match((await second.json()).error, /opted out/);
+  assert.equal(sent.length, 1);
+});
+
+test('The shared dashboard cap applies to every enabled wedding', withDb, async (context) => {
+  const { sent } = await setup(context);
+  process.env.WHATSAPP_DASHBOARD_DAILY_LIMIT = '1';
+  assert.equal((await dashboardRequest(dashboardInvite())).status, 200);
+  await owner.query('delete from public.guests where id = $1', [guestId]);
+  const blocked = await dashboardRequest(dashboardInvite(otherGuestId), { id: otherWeddingId, token: 'other-owner' });
+  assert.equal(blocked.status, 409);
+  assert.match((await blocked.json()).error, /sending limit/);
+  assert.equal(sent.length, 1);
 });

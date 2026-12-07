@@ -41,3 +41,13 @@ The existing Supabase URL and anon key stay in the current Production settings. 
 3. Confirm the recipient opted in and click **Send pilot invitation**. Check that delivery is reported and that **View Invitation & RSVP** opens the test guest’s personalised invitation. Use the approved template with two numbered body variables and `https://www.shaadinyota.com/{{1}}` as the first button URL.
 4. Reply normally and check the automatic reply. Then reply `STOP` and refresh. The dashboard should report **Opted out** and the send button should be disabled.
 5. If the send outcome is unconfirmed, check the recipient phone before investigating. The API reserves the invitation and does not resubmit an ambiguous send.
+
+## Dashboard sending for selected weddings
+
+Apply `supabase/add_whatsapp_dashboard_sending.sql` after the production pilot migration. It uses the existing WhatsApp database role and the same production number, webhook and Meta credentials. The feature is available to owners and admins of selected paid, published RSVP-plan weddings.
+
+Set `WHATSAPP_DASHBOARD_WEDDING_IDS` in Production to the selected weddings’ Supabase UUIDs, separated by commas. Set `WHATSAPP_DASHBOARD_DAILY_LIMIT` to the maximum number of dashboard sends to attempt in a rolling 24-hour window across all selected weddings. Start with one test wedding and a limit of one while checking the live flow. Meta applies its own account limits.
+
+After deployment, open **Invitations**, find a saved test guest with a valid phone number, and choose **Send with Shaadi Nyota**. Confirm the guest agreed to receive the wedding invitation from this sender. Refresh status for delivery updates. The shared production webhook records STOP for future dashboard sends across enabled weddings. Set the daily limit to `0` to pause sending while keeping webhook processing active.
+
+The English template with the dynamic RSVP button must be Active in Meta for both the admin pilot and dashboard sending.

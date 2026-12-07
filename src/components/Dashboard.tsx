@@ -20,6 +20,8 @@ import Section5 from './Section5';
 import WeddingMediaLibrary from './WeddingMediaLibrary';
 import OpenInvitationsPanel from './OpenInvitationsPanel';
 import './Dashboard.css';
+import DashboardWhatsAppDialog from './DashboardWhatsAppDialog';
+import { dashboardWhatsAppLabel, isDashboardWhatsAppSent, useDashboardWhatsApp } from '../lib/dashboardWhatsApp';
 import { useAuth } from '../context/AuthContext';
 import { createAuthenticatedDataClient } from '../lib/supabaseClient';
 import { updateWeddingPaymentStatus } from '../lib/weddingOnboarding';
@@ -1139,6 +1141,7 @@ export default function Dashboard({
     const [rsvpResponses, setRsvpResponses] = useState<StoredRsvpResponse[]>(loadStoredRsvpResponses);
     const [isRsvpLoading, setIsRsvpLoading] = useState(false);
     const [guestMessageHistory, setGuestMessageHistory] = useState<GuestMessageHistoryEntry[]>([]);
+    const [dashboardWhatsAppGuest, setDashboardWhatsAppGuest] = useState<{ id: string; name: string; phone: string } | null>(null);
     const [isGuestMessageHistoryLoading, setIsGuestMessageHistoryLoading] = useState(false);
     const [whatsAppMessageMode, setWhatsAppMessageMode] = useState<GuestMessageType>('invitation');
     const [isWhatsAppPreviewImagePickerOpen, setIsWhatsAppPreviewImagePickerOpen] = useState(false);
@@ -1229,6 +1232,13 @@ export default function Dashboard({
         [pendingWeddingMediaDeletions]
     );
     const hasDashboardGuestAccess = isAdminMode || canManageGuests(weddingData);
+    const dashboardAccessToken = session?.access_token;
+    const dashboardWhatsApp = useDashboardWhatsApp(
+        activeTab === 'guests' && hasDashboardGuestAccess ? supabaseWeddingId : undefined,
+        dashboardAccessToken,
+    );
+    const dashboardInvites = dashboardWhatsApp.state?.invites;
+    const dashboardInviteStatuses = useMemo(() => new Map(dashboardInvites?.map((invite) => [invite.guestId, invite])), [dashboardInvites]);
     const hasDashboardRsvpAccess = isAdminMode || canViewRsvpDashboard(weddingData);
     const showPlanUpgrade = !isAdminMode && canUpgradePlan(weddingData);
     const weddingWebsiteUrl = `${window.location.origin}/${weddingData.wedding.slug}`;
@@ -1833,7 +1843,8 @@ export default function Dashboard({
             .filter(({ guest }) => {
                 const rsvpSummary = rsvpAnalytics.guestSummaryById.get(guest.id);
                 const messageHistory = guestMessageHistoryByGuestId.get(guest.id) ?? [];
-                const hasInvitation = messageHistory.some((entry) => entry.messageType === 'invitation');
+                const hasInvitation = messageHistory.some((entry) => entry.messageType === 'invitation')
+                    || isDashboardWhatsAppSent(dashboardInviteStatuses.get(guest.id)?.state);
                 const hasReminder = messageHistory.some((entry) => entry.messageType === 'reminder');
                 const statuses = rsvpSummary?.eventStatuses.map((item) => item.status) ?? [];
                 const hasResponse = Boolean(rsvpSummary?.lastUpdated);
@@ -1902,6 +1913,7 @@ export default function Dashboard({
         guestActivityFilter,
         guestCategoryFilter,
         guestMessageHistoryByGuestId,
+        dashboardInviteStatuses,
         guestReadinessFilter,
         guestRsvpFilter,
         guestSearchQuery,
@@ -3071,6 +3083,26 @@ export default function Dashboard({
     const canRecordGuestMessageHistory = (guest: WeddingGuest) => (
         getGuestInvitationReadiness(guest).ready
     );
+
+    const dashboardWhatsAppAction = (guest: WeddingGuest) => {
+        const state = dashboardWhatsApp.state;
+        const status = dashboardInviteStatuses.get(guest.id);
+        if (!state?.sendingEnabled && !status) return null;
+        if (!getGuestInvitationReadiness(guest).ready) {
+            return status ? <span>{'Shaadi Nyota · ' + dashboardWhatsAppLabel(status.state)}</span> : null;
+        }
+        const phone = validateGuestPhone(guest.phone ?? '').canonicalPhone;
+        if (!phone) return null;
+
+        return (
+            <div className="guest-link-actions compact">
+                <button type="button"
+                    onClick={() => setDashboardWhatsAppGuest({ id: guest.id, name: guest.guestName, phone })}>
+                    {status ? 'Shaadi Nyota · ' + dashboardWhatsAppLabel(status.state) : 'Send with Shaadi Nyota'}
+                </button>
+            </div>
+        );
+    };
 
     const confirmGuestMessageSent = async (guest: WeddingGuest, messageType: GuestMessageType) => {
         const invitationReadiness = getGuestInvitationReadiness(guest);
@@ -4535,6 +4567,16 @@ export default function Dashboard({
 
                 {activeTab === 'guests' && (hasDashboardGuestAccess ? (
                     <div className="dashboard-panel guest-list-panel invitation-management-panel">
+                        {dashboardWhatsAppGuest && dashboardWhatsApp.state && dashboardAccessToken && supabaseWeddingId && (
+                            <DashboardWhatsAppDialog
+                                weddingId={supabaseWeddingId}
+                                token={dashboardAccessToken}
+                                guest={dashboardWhatsAppGuest}
+                                state={dashboardWhatsApp.state}
+                                onChange={dashboardWhatsApp.setState}
+                                onClose={() => setDashboardWhatsAppGuest(null)}
+                            />
+                        )}
                         <div className="dashboard-panel-header invitation-management-header">
                             <p className="dashboard-eyebrow">Invitations</p>
                             <h2>Manage wedding invitations</h2>
@@ -4864,11 +4906,13 @@ export default function Dashboard({
                                 const invitationHistory = messageHistory.filter((entry) => entry.messageType === 'invitation');
                                 const reminderHistory = messageHistory.filter((entry) => entry.messageType === 'reminder');
                                 const firstInvitation = invitationHistory[invitationHistory.length - 1];
+                                const dashboardInvite = dashboardInviteStatuses.get(guest.id);
+                                const hasSentInvitation = Boolean(firstInvitation) || isDashboardWhatsAppSent(dashboardInvite?.state);
                                 const lastReminder = reminderHistory[0];
                                 const inviteWhatsAppUrl = getGuestWhatsAppUrl(guest, 'invitation');
                                 const reminderWhatsAppUrl = getGuestWhatsAppUrl(guest, 'reminder');
-                                const primaryMessageType: GuestMessageType = firstInvitation ? 'reminder' : 'invitation';
-                                const primaryWhatsAppUrl = firstInvitation ? reminderWhatsAppUrl : inviteWhatsAppUrl;
+                                const primaryMessageType: GuestMessageType = hasSentInvitation ? 'reminder' : 'invitation';
+                                const primaryWhatsAppUrl = hasSentInvitation ? reminderWhatsAppUrl : inviteWhatsAppUrl;
                                 const isGuestMessageHistorySaving = guestMessageHistorySavingKey.startsWith(`${guest.id}:`);
                                 const isExpanded = expandedGuestId === guest.id;
                                 const activeEditField = editingGuestField?.guestId === guest.id ? editingGuestField.field : null;
@@ -5117,7 +5161,7 @@ export default function Dashboard({
                                                     ? 'Loading...'
                                                     : firstInvitation
                                                         ? `Sent ${new Date(firstInvitation.sentAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
-                                                        : 'Not sent'}
+                                                        : dashboardInvite ? dashboardWhatsAppLabel(dashboardInvite.state) : 'Not sent'}
                                             </span>
                                             <span>
                                                 <strong>Reminders</strong>
@@ -5155,6 +5199,7 @@ export default function Dashboard({
                                                 {invitationReadiness.message || 'Complete guest details to send'}
                                             </button>
                                         )}
+                                        {dashboardWhatsAppAction(guest)}
                                         <div className="guest-whatsapp-manual-actions">
                                             <span>
                                                 {canRecordGuestMessageHistory(guest)
@@ -5242,6 +5287,8 @@ export default function Dashboard({
                                         const invitationHistory = messageHistory.filter((entry) => entry.messageType === 'invitation');
                                         const reminderHistory = messageHistory.filter((entry) => entry.messageType === 'reminder');
                                         const firstInvitation = invitationHistory[invitationHistory.length - 1];
+                                        const dashboardInvite = dashboardInviteStatuses.get(guest.id);
+                                        const hasSentInvitation = Boolean(firstInvitation) || isDashboardWhatsAppSent(dashboardInvite?.state);
                                         const lastReminder = reminderHistory[0];
                                         const isGuestMessageHistorySaving = guestMessageHistorySavingKey.startsWith(`${guest.id}:`);
                                         const inviteWhatsAppUrl = getGuestWhatsAppUrl(guest, 'invitation');
@@ -5459,7 +5506,7 @@ export default function Dashboard({
                                                                             ? 'Loading...'
                                                                             : firstInvitation
                                                                                 ? `Sent ${new Date(firstInvitation.sentAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
-                                                                                : 'Not sent'}
+                                                                                : dashboardInvite ? dashboardWhatsAppLabel(dashboardInvite.state) : 'Not sent'}
                                                                     </span>
                                                                     <span>
                                                                         <strong>Reminders</strong>
@@ -5476,7 +5523,7 @@ export default function Dashboard({
                                                                         target="_blank"
                                                                         rel="noreferrer"
                                                                     >
-                                                                        {firstInvitation ? 'Resend Invite' : 'Send Invite'}
+                                                                        {hasSentInvitation ? 'Resend Invite' : 'Send Invite'}
                                                                     </a>
                                                                     <a
                                                                         href={reminderWhatsAppUrl}
@@ -5486,6 +5533,7 @@ export default function Dashboard({
                                                                         Send Reminder
                                                                     </a>
                                                                 </div>
+                                                                {dashboardWhatsAppAction(guest)}
                                                                 {messageHistory.length > 0 && (
                                                                     <details className="guest-whatsapp-history">
                                                                         <summary>History ({messageHistory.length})</summary>

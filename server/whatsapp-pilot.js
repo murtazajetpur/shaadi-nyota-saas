@@ -2,29 +2,24 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { Pool } from 'pg';
 
-const senderId = '1498882086631946';
-const accountId = '4530886293895206';
+export const senderId = '1498882086631946';
+export const accountId = '4530886293895206';
 const templateId = '1919196992785633';
 const templateName = 'shaadi_nyota_wedding_invite_en';
 const language = 'en';
 const site = 'https://www.shaadinyota.com';
 const graphUrl = 'https://graph.facebook.com/v27.0/';
-const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-const invitePathPattern = /^\/[a-z0-9-]+\/invite\/[a-z0-9_-]+$/i;
-const deliveryEvents = ['read', 'delivered', 'failed', 'sent'];
+export const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+export const invitePathPattern = /^\/[a-z0-9-]+\/invite\/[a-z0-9_-]+$/i;
+export const deliveryEvents = ['read', 'delivered', 'failed', 'sent'];
 let pool;
 
-export function readConfig(env) {
-  if (env.VERCEL_ENV !== 'production' || env.WHATSAPP_PILOT_ENABLED !== 'true') return null;
+export function readProductionConfig(env) {
+  if (env.VERCEL_ENV !== 'production') return null;
   const {
     WHATSAPP_ACCESS_TOKEN: accessToken,
     WHATSAPP_APP_SECRET: appSecret,
     WHATSAPP_VERIFY_TOKEN: verifyToken,
-    WHATSAPP_PILOT_RECIPIENT: recipient,
-    WHATSAPP_PILOT_OPERATOR_ID: operatorId,
-    WHATSAPP_PILOT_GUEST_NAME: guestName,
-    WHATSAPP_PILOT_COUPLE_NAMES: coupleNames,
-    WHATSAPP_PILOT_INVITE_PATH: invitePath,
     WHATSAPP_PILOT_DB_POOLER_HOST: dbHost,
     WHATSAPP_PILOT_DB_PASSWORD: dbPassword,
     WHATSAPP_PILOT_DB_CA_PEM: dbCa,
@@ -32,17 +27,31 @@ export function readConfig(env) {
     VITE_SUPABASE_ANON_KEY: anonKey,
   } = env;
   const projectRef = supabaseUrl?.match(/^https:\/\/([a-z0-9]+)\.supabase\.co\/?$/)?.[1];
-  const validName = (value) => Boolean(value?.trim() && value.length <= 150 && !/[\r\n\t]/.test(value));
   if (!accessToken || !appSecret || !verifyToken || !projectRef || !anonKey || !dbPassword
-    || !/^[a-z0-9-]+\.pooler\.supabase\.com$/.test(dbHost ?? '')
-    || !/^\+[1-9]\d{7,14}$/.test(recipient ?? '') || !uuidPattern.test(operatorId ?? '')
+    || !/^[a-z0-9-]+\.pooler\.supabase\.com$/.test(dbHost ?? '')) {
+    return null;
+  }
+  return { accessToken, appSecret, verifyToken, dbHost, dbPassword, dbCa, supabaseUrl, anonKey, projectRef };
+}
+
+export function readConfig(env) {
+  const config = readProductionConfig(env);
+  if (!config || env.WHATSAPP_PILOT_ENABLED !== 'true') return null;
+  const {
+    WHATSAPP_PILOT_RECIPIENT: recipient,
+    WHATSAPP_PILOT_OPERATOR_ID: operatorId,
+    WHATSAPP_PILOT_GUEST_NAME: guestName,
+    WHATSAPP_PILOT_COUPLE_NAMES: coupleNames,
+    WHATSAPP_PILOT_INVITE_PATH: invitePath,
+  } = env;
+  const validName = (value) => Boolean(value?.trim() && value.length <= 150 && !/[\r\n\t]/.test(value));
+  if (!/^\+[1-9]\d{7,14}$/.test(recipient ?? '') || !uuidPattern.test(operatorId ?? '')
     || !invitePathPattern.test(invitePath ?? '') || !validName(guestName) || !validName(coupleNames)) {
     return null;
   }
   return {
-    accessToken, appSecret, verifyToken, recipient, operatorId, invitePath,
+    ...config, recipient, operatorId, invitePath,
     guestName: guestName.trim(), coupleNames: coupleNames.trim(),
-    dbHost, dbPassword, dbCa, supabaseUrl, anonKey, projectRef,
   };
 }
 
@@ -81,20 +90,28 @@ export function connectDatabase(config) {
   return pool;
 }
 
-export async function verifyOperator(request, config) {
+export function getRequestAuth(request, config) {
   const token = request.headers.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1];
-  if (!token) return false;
-  const auth = createClient(config.supabaseUrl, config.anonKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: { headers: { Authorization: 'Bearer ' + token } },
-  });
-  const { data, error } = await auth.auth.getUser(token);
+  if (!token) return null;
+  return {
+    token,
+    client: createClient(config.supabaseUrl, config.anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: 'Bearer ' + token } },
+    }),
+  };
+}
+
+export async function verifyOperator(request, config) {
+  const auth = getRequestAuth(request, config);
+  if (!auth) return false;
+  const { data, error } = await auth.client.auth.getUser(auth.token);
   if (error || data.user?.id !== config.operatorId) return false;
-  const admin = await auth.rpc('is_admin');
+  const admin = await auth.client.rpc('is_admin');
   return !admin.error && admin.data === true;
 }
 
-function errorCode(code) {
+export function errorCode(code) {
   return Number.isSafeInteger(code) && code > 0 && code <= 2147483647 ? code : null;
 }
 
@@ -145,7 +162,7 @@ async function requestMeta(config, path, body) {
   return { response, data: await response.json().catch(() => null) };
 }
 
-async function checkTemplate(config) {
+export async function checkTemplate(config) {
   const { response, data } = await requestMeta(config, templateId + '?fields=name,language,status,components,parameter_format');
   if (!response.ok) {
     const code = errorCode(data?.error?.code);
@@ -166,7 +183,7 @@ async function checkTemplate(config) {
   return null;
 }
 
-function messageFor(config, kind) {
+export function messageFor(config, kind) {
   if (kind === 'reply') {
     return { type: 'text', text: { body: 'Thanks for messaging Shaadi Nyota. Please use your invitation link to view the wedding details and RSVP. For wedding questions, contact your host.' } };
   }
@@ -183,16 +200,17 @@ function messageFor(config, kind) {
   };
 }
 
-async function submitToMeta(config, kind) {
+export async function submitToMeta(config, kind, callbackData) {
   try {
     const { response, data } = await requestMeta(config, senderId + '/messages', {
       messaging_product: 'whatsapp',
       messaging_account_id: accountId,
       to: config.recipient.slice(1),
       ...messageFor(config, kind),
+      ...(callbackData ? { biz_opaque_callback_data: callbackData } : {}),
     });
     const providerId = data?.messages?.[0]?.id;
-    if (response.ok && typeof providerId === 'string' && providerId) return { state: 'accepted', providerId };
+    if (response.ok && typeof providerId === 'string' && providerId) return { state: 'accepted', providerId, userId: data?.contacts?.[0]?.user_id };
     if (response.status >= 400 && response.status < 500 && data?.error) {
       return { state: 'failed', error: errorCode(data.error.code) };
     }
@@ -260,13 +278,22 @@ async function isPilotRecipient(db, config, phone, userId, messageId = null) {
   return rowCount > 0;
 }
 
-export async function recordWebhook(db, config, payload) {
-  if (payload?.object !== 'whatsapp_business_account') return;
-  const changes = (payload.entry ?? [])
+export function getMessageChanges(payload) {
+  if (payload?.object !== 'whatsapp_business_account') return [];
+  return (payload.entry ?? [])
     .filter((entry) => entry.id === accountId)
     .flatMap((entry) => entry.changes ?? [])
     .filter((change) => change.field === 'messages' && change.value?.metadata?.phone_number_id === senderId)
     .map((change) => change.value);
+}
+
+export function isStopMessage(message) {
+  const text = message.type === 'text' ? message.text?.body?.trim() ?? '' : '';
+  return /^(stop(?: all)?|unsubscribe|opt[ -]?out)[.!]?$/i.test(text);
+}
+
+export async function recordWebhook(db, config, payload) {
+  const changes = getMessageChanges(payload);
 
   const replies = [];
   for (const change of changes) {
@@ -278,8 +305,7 @@ export async function recordWebhook(db, config, payload) {
     }
     for (const message of change.messages ?? []) {
       if (!await isPilotRecipient(db, config, message.from, message.from_user_id)) continue;
-      const text = message.type === 'text' ? message.text?.body?.trim() ?? '' : '';
-      const stop = /^(stop(?: all)?|unsubscribe|opt[ -]?out)[.!]?$/i.test(text);
+      const stop = isStopMessage(message);
       const receivedAt = await storeEvent(db, config, message, stop ? 'stop' : 'received', message.from_user_id ?? null);
       if (!stop && receivedAt) replies.push(message.id);
     }
