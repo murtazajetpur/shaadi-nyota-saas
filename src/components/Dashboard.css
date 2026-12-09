@@ -5096,3 +5096,34 @@
     flex-wrap: wrap;
     gap: 8px;
 }
+
+.dashboard-whatsapp-batch {
+    box-sizing: border-box;
+    width: min(100% - 32px, 520px);
+}
+
+.dashboard-whatsapp-recipient-list {
+    max-height: min(35vh, 260px);
+    overflow: auto;
+    padding: 0;
+    border: 1px solid #e5e0dc;
+    border-radius: 8px;
+    margin: 0;
+    list-style: none;
+}
+
+.dashboard-whatsapp-recipient-list li {
+    display: grid;
+    gap: 2px;
+    padding: 8px 12px;
+    overflow-wrap: anywhere;
+}
+
+.dashboard-whatsapp-recipient-list li + li {
+    border-top: 1px solid #e5e0dc;
+}
+
+.dashboard-whatsapp-recipient-list li span {
+    color: #5e514a;
+    font-size: 0.875rem;
+}

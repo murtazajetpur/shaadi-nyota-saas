@@ -13,6 +13,21 @@ export type DashboardWhatsAppState = {
   invites: InviteStatus[];
 };
 
+export type DashboardWhatsAppGuest = { id: string; name: string; phone: string };
+
+export type DashboardWhatsAppBatchResult =
+  | { kind: 'recorded'; invitation?: InviteStatus }
+  | { kind: 'skipped'; reason: string };
+
+class DashboardWhatsAppRequestError extends Error {
+  readonly resolution: 'skip' | 'pause' | 'unknown';
+
+  constructor(message: string, resolution: 'skip' | 'pause' | 'unknown') {
+    super(message);
+    this.resolution = resolution;
+  }
+}
+
 const labels: Record<string, string> = {
   submitting: 'Submitting',
   accepted: 'Accepted by Meta',
@@ -48,9 +63,49 @@ export async function requestDashboardWhatsApp(
   if (!options.invite && response.status === 404) return null;
   const data = await response.json().catch(() => null);
   if (!response.ok || !data || !Array.isArray(data.invites)) {
-    throw new Error(data?.error ?? 'Could not check WhatsApp delivery status.');
+    const reason = typeof data?.error === 'string' ? data.error : 'Could not check WhatsApp delivery status.';
+    if (response.status === 409 && typeof data?.error === 'string') {
+      throw new DashboardWhatsAppRequestError(reason, data.stopBatch ? 'pause' : 'skip');
+    }
+    throw new DashboardWhatsAppRequestError(reason, [400, 403, 404, 405].includes(response.status) ? 'pause' : 'unknown');
   }
   return data;
+}
+
+export async function sendDashboardWhatsAppBatch({ weddingId, token, guests, signal, onResult }: {
+  weddingId: string;
+  token: string;
+  guests: DashboardWhatsAppGuest[];
+  signal: AbortSignal;
+  onResult: (guestId: string, result: DashboardWhatsAppBatchResult, state?: DashboardWhatsAppState) => void;
+}): Promise<string> {
+  for (const guest of guests) {
+    if (signal.aborted) return 'Sending stopped. The remaining guests were not attempted.';
+
+    try {
+      const state = await requestDashboardWhatsApp(weddingId, token, {
+        invite: { guestId: guest.id, phone: guest.phone },
+        signal: AbortSignal.timeout(45_000),
+      });
+      const invitation = state?.invites.find(({ guestId }) => guestId === guest.id);
+      onResult(guest.id, { kind: 'recorded', invitation }, state ?? undefined);
+      if (!invitation || invitation.state === 'unconfirmed' || invitation.state === 'submitting') {
+        return 'Sending paused because the last invitation outcome could not be confirmed. Refresh status before retrying.';
+      }
+      if (!state?.sendingEnabled) return 'WhatsApp sending is unavailable for this wedding.';
+    } catch (error) {
+      if (error instanceof DashboardWhatsAppRequestError) {
+        if (error.resolution === 'pause') return error.message;
+        if (error.resolution === 'skip') {
+          onResult(guest.id, { kind: 'skipped', reason: error.message });
+          continue;
+        }
+      }
+      onResult(guest.id, { kind: 'recorded' });
+      return 'Sending paused because the last invitation outcome could not be confirmed. Refresh status before retrying.';
+    }
+  }
+  return '';
 }
 
 export function useDashboardWhatsApp(weddingId: string | undefined, token: string | undefined) {

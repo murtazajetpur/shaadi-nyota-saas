@@ -81,7 +81,7 @@ async function reserveInvite(db, settings, data) {
     await client.query('select pg_advisory_xact_lock($1::bigint)', [inviteLock]);
     if (await optedOut(client, data.recipient)) {
       await client.query('commit');
-      return 'This guest has opted out of WhatsApp messages from Shaadi Nyota.';
+      return { error: 'This guest has opted out of WhatsApp messages from Shaadi Nyota.' };
     }
     const usage = await client.query(`
       select count(*) from shaadi_whatsapp_pilot.dashboard_send_quota
@@ -89,7 +89,7 @@ async function reserveInvite(db, settings, data) {
     `);
     if (Number(usage.rows[0].count) >= settings.dailyLimit) {
       await client.query('commit');
-      return 'Shaadi Nyota reached its WhatsApp sending limit for the last 24 hours.';
+      return { error: 'Shaadi Nyota reached its WhatsApp sending limit for the last 24 hours.', stopBatch: true };
     }
     const insert = await client.query(`
       insert into shaadi_whatsapp_pilot.dashboard_invites (id, wedding_id, guest_id, recipient, consent_confirmed_by)
@@ -100,7 +100,7 @@ async function reserveInvite(db, settings, data) {
       await client.query('insert into shaadi_whatsapp_pilot.dashboard_send_quota (id) values ($1)', [data.requestId]);
     }
     await client.query('commit');
-    return insert.rowCount ? null : 'An invitation is already recorded or being sent for this guest. Refresh the status before trying again.';
+    return insert.rowCount ? null : { error: 'An invitation is already recorded or being sent for this guest. Refresh the status before trying again.' };
   } catch (error) {
     await client.query('rollback').catch(() => {});
     throw error;
@@ -116,24 +116,24 @@ function savedMobile(value) {
 
 export async function sendDashboardInvite(db, config, settings, access, body) {
   const { wedding, client, operatorId } = access;
-  if (settings.dailyLimit === 0 || !isWeddingEligible(wedding)) return 'WhatsApp sending is unavailable for this wedding.';
+  if (settings.dailyLimit === 0 || !isWeddingEligible(wedding)) return { error: 'WhatsApp sending is unavailable for this wedding.', stopBatch: true };
 
   const { data: guest, error: lookupError } = await client.from('guests')
     .select('id,guest_name,phone,invite_code').eq('wedding_id', wedding.id).eq('id', body.guestId).maybeSingle();
   if (lookupError) throw lookupError;
-  if (!guest) return 'Save this guest under the selected wedding before sending.';
+  if (!guest) return { error: 'Save this guest under the selected wedding before sending.' };
   const recipient = savedMobile(guest.phone);
-  if (!recipient || recipient !== body.phone) return 'Save or refresh the guest’s phone number and confirm consent again.';
+  if (!recipient || recipient !== body.phone) return { error: 'Save or refresh the guest’s phone number and confirm consent again.' };
   const invitePath = `/${wedding.slug}/invite/${guest.invite_code}`;
   const guestName = guest.guest_name.trim().replace(/\s+/g, ' ');
   const coupleNames = (wedding.display_name?.trim() || [wedding.bride_name, wedding.groom_name].filter(Boolean).join(' & '))
     .replace(/\s+/g, ' ');
   if (!invitePathPattern.test(invitePath) || !guestName || !coupleNames) {
-    return 'Save the guest name and wedding names before sending the personalised invitation.';
+    return { error: 'Save the guest name and wedding names before sending the personalised invitation.' };
   }
 
   const templateIssue = await checkTemplate(config);
-  if (templateIssue) return templateIssue;
+  if (templateIssue) return { error: templateIssue, stopBatch: true };
   const reservationIssue = await reserveInvite(db, settings, {
     requestId: body.requestId, weddingId: wedding.id, guestId: guest.id, recipient, operatorId,
   });
@@ -149,7 +149,7 @@ export async function sendDashboardInvite(db, config, settings, access, body) {
         recipient_user_id = coalesce($5, recipient_user_id)
     where id = $1 and state = 'submitting'
   `, [body.requestId, outcome.state, outcome.providerId ?? null, outcome.error ?? null, outcome.userId ?? null]);
-  return stopped ? 'This guest has opted out of WhatsApp messages from Shaadi Nyota.' : null;
+  return stopped ? { error: 'This guest has opted out of WhatsApp messages from Shaadi Nyota.' } : null;
 }
 
 function stopIdentities(message) {

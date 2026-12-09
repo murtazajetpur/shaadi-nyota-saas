@@ -21,7 +21,7 @@ export default {
         const body = await request.json().catch(() => null);
         if (!isDashboardInvite(body)) return json({ error: 'Select a saved guest and confirm their WhatsApp consent.' }, 400);
         const issue = await sendDashboardInvite(db, config, settings, access, body);
-        if (issue) return json({ error: issue }, 409);
+        if (issue) return json(issue, 409);
       }
       return json({
         sendingEnabled: settings.dailyLimit > 0 && isWeddingEligible(access.wedding),

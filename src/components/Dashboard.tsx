@@ -21,6 +21,7 @@ import WeddingMediaLibrary from './WeddingMediaLibrary';
 import OpenInvitationsPanel from './OpenInvitationsPanel';
 import './Dashboard.css';
 import DashboardWhatsAppDialog from './DashboardWhatsAppDialog';
+import DashboardWhatsAppBatchDialog, { type WhatsAppBatchGuest } from './DashboardWhatsAppBatchDialog';
 import { dashboardWhatsAppLabel, isDashboardWhatsAppSent, useDashboardWhatsApp } from '../lib/dashboardWhatsApp';
 import { useAuth } from '../context/AuthContext';
 import { createAuthenticatedDataClient } from '../lib/supabaseClient';
@@ -1141,6 +1142,7 @@ export default function Dashboard({
     const [rsvpResponses, setRsvpResponses] = useState<StoredRsvpResponse[]>(loadStoredRsvpResponses);
     const [isRsvpLoading, setIsRsvpLoading] = useState(false);
     const [guestMessageHistory, setGuestMessageHistory] = useState<GuestMessageHistoryEntry[]>([]);
+    const [dashboardWhatsAppBatch, setDashboardWhatsAppBatch] = useState<WhatsAppBatchGuest[] | null>(null);
     const [dashboardWhatsAppGuest, setDashboardWhatsAppGuest] = useState<{ id: string; name: string; phone: string } | null>(null);
     const [isGuestMessageHistoryLoading, setIsGuestMessageHistoryLoading] = useState(false);
     const [whatsAppMessageMode, setWhatsAppMessageMode] = useState<GuestMessageType>('invitation');
@@ -3084,6 +3086,21 @@ export default function Dashboard({
         getGuestInvitationReadiness(guest).ready
     );
 
+    const reviewDashboardWhatsAppBatch = () => {
+        const selectedIds = new Set(selectedGuestIds);
+        const recipients = weddingData.rsvp.guests.filter((guest) => selectedIds.has(guest.id)).map((guest) => {
+            const existing = dashboardInviteStatuses.get(guest.id);
+            const alreadyInvited = guestMessageHistoryByGuestId.get(guest.id)?.some((entry) => entry.messageType === 'invitation');
+            const readiness = getGuestInvitationReadiness(guest);
+            const phone = validateGuestPhone(guest.phone ?? '').canonicalPhone;
+            let excludedReason = readiness.message || (!phone ? 'Add a valid phone number.' : '');
+            if (existing?.blocksRetry) excludedReason = dashboardWhatsAppLabel(existing.state);
+            else if (alreadyInvited) excludedReason = 'Already marked as invited';
+            return { id: guest.id, name: guest.guestName.trim() || 'Unnamed guest', phone: phone ?? '', excludedReason };
+        });
+        if (recipients.length) setDashboardWhatsAppBatch(recipients);
+    };
+
     const dashboardWhatsAppAction = (guest: WeddingGuest) => {
         const state = dashboardWhatsApp.state;
         const status = dashboardInviteStatuses.get(guest.id);
@@ -4567,6 +4584,16 @@ export default function Dashboard({
 
                 {activeTab === 'guests' && (hasDashboardGuestAccess ? (
                     <div className="dashboard-panel guest-list-panel invitation-management-panel">
+                        {dashboardWhatsAppBatch && dashboardWhatsApp.state && dashboardAccessToken && supabaseWeddingId && (
+                            <DashboardWhatsAppBatchDialog
+                                weddingId={supabaseWeddingId}
+                                token={dashboardAccessToken}
+                                guests={dashboardWhatsAppBatch}
+                                state={dashboardWhatsApp.state}
+                                onChange={dashboardWhatsApp.setState}
+                                onClose={() => setDashboardWhatsAppBatch(null)}
+                            />
+                        )}
                         {dashboardWhatsAppGuest && dashboardWhatsApp.state && dashboardAccessToken && supabaseWeddingId && (
                             <DashboardWhatsAppDialog
                                 weddingId={supabaseWeddingId}
@@ -4612,6 +4639,11 @@ export default function Dashboard({
                                 <h3>Manage named guests and private links</h3>
                             </div>
                             <div className="dashboard-header-actions">
+                                {dashboardWhatsApp.state?.sendingEnabled && selectedGuestIds.length > 0 && (
+                                    <button className="dashboard-primary-btn secondary" type="button" onClick={reviewDashboardWhatsAppBatch}>
+                                        Send WhatsApp to selected ({selectedGuestIds.length})
+                                    </button>
+                                )}
                                 {selectedGuestIds.length > 0 && (
                                     <button className="dashboard-primary-btn secondary delete-selected-btn" type="button" onClick={deleteSelectedGuests}>
                                         Delete selected ({selectedGuestIds.length})

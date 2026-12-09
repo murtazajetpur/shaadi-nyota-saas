@@ -343,6 +343,8 @@ test('The shared dashboard cap applies to every enabled wedding', withDb, async 
   await owner.query('delete from public.guests where id = $1', [guestId]);
   const blocked = await dashboardRequest(dashboardInvite(otherGuestId), { id: otherWeddingId, token: 'other-owner' });
   assert.equal(blocked.status, 409);
-  assert.match((await blocked.json()).error, /sending limit/);
+  const issue = await blocked.json();
+  assert.match(issue.error, /sending limit/);
+  assert.equal(issue.stopBatch, true);
   assert.equal(sent.length, 1);
 });
