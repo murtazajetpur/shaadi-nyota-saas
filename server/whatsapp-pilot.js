@@ -6,6 +6,7 @@ export const senderId = '1498882086631946';
 export const accountId = '4530886293895206';
 const templateId = '1919196992785633';
 const templateName = 'shaadi_nyota_wedding_invite_en';
+const reminderTemplateName = 'shaadi_nyota_rsvp_reminder_en';
 const language = 'en';
 const site = 'https://www.shaadinyota.com';
 const graphUrl = 'https://graph.facebook.com/v27.0/';
@@ -162,21 +163,27 @@ async function requestMeta(config, path, body) {
   return { response, data: await response.json().catch(() => null) };
 }
 
-export async function checkTemplate(config) {
-  const { response, data } = await requestMeta(config, templateId + '?fields=name,language,status,components,parameter_format');
+export async function checkTemplate(config, kind = 'invite') {
+  const isReminder = kind === 'reminder';
+  const name = isReminder ? reminderTemplateName : templateName;
+  const fields = 'fields=name,language,status,components,parameter_format';
+  const path = isReminder ? accountId + '/message_templates?name=' + name + '&' + fields : templateId + '?' + fields;
+  const { response, data } = await requestMeta(config, path);
   if (!response.ok) {
     const code = errorCode(data?.error?.code);
     return 'Could not verify the production template in Meta' + (code ? ' (Meta code ' + code + ').' : '.');
   }
-  if (data?.name !== templateName || data.language !== language || data.status !== 'APPROVED') {
-    return 'The English invitation template must be Active in Meta.';
+  const matches = Array.isArray(data?.data) ? data.data : [];
+  const template = isReminder ? matches.find((item) => item?.name === name && item.language === language) : data;
+  if (template?.name !== name || template.language !== language || template.status !== 'APPROVED') {
+    return isReminder ? 'The English RSVP reminder template must be Active in Meta.' : 'The English invitation template must be Active in Meta.';
   }
-  const components = data.components ?? [];
+  const components = template.components ?? [];
   const body = components.find((component) => component.type === 'BODY');
   const buttons = components.find((component) => component.type === 'BUTTONS')?.buttons;
   const variables = (body?.text?.match(/\{\{[^{}]+\}\}/g) ?? []);
   const expectedVariables = variables.length === 2 && variables[0] === '{{1}}' && variables[1] === '{{2}}';
-  if (data.parameter_format === 'NAMED' || !expectedVariables || components.some(({ type }) => type === 'HEADER')
+  if (template.parameter_format === 'NAMED' || !expectedVariables || components.some(({ type }) => type === 'HEADER')
     || buttons?.[0]?.type !== 'URL' || buttons[0].url !== site + '/{{1}}') {
     return 'The approved template must have two numbered body variables and the dynamic Shaadi Nyota URL as the first button.';
   }
@@ -190,7 +197,7 @@ export function messageFor(config, kind) {
   return {
     type: 'template',
     template: {
-      name: templateName,
+      name: kind === 'reminder' ? reminderTemplateName : templateName,
       language: { code: language },
       components: [
         { type: 'body', parameters: [config.guestName, config.coupleNames].map((text) => ({ type: 'text', text })) },

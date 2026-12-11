@@ -4,7 +4,8 @@ import {
   invitePathPattern, isStopMessage, senderId, submitToMeta, uuidPattern,
 } from './whatsapp-pilot.js';
 
-const callbackPrefix = 'dashboard-invite:';
+const callbackPrefixes = { invitation: 'dashboard-invite:', reminder: 'dashboard-reminder:' };
+const messageTable = (type) => type === 'reminder' ? 'shaadi_whatsapp_pilot.dashboard_reminders' : 'shaadi_whatsapp_pilot.dashboard_invites';
 const phonePattern = /^\+[1-9]\d{7,14}$/;
 const inviteLock = 4530886293895206;
 
@@ -39,18 +40,19 @@ export function isWeddingEligible(wedding) {
     && ['rsvp', 'whatsapp'].includes(wedding.package_type);
 }
 
-export function isDashboardInvite(body) {
+export function isDashboardMessage(body) {
   return body?.consentConfirmed === true
+    && (body.messageType === undefined || body.messageType === 'invitation' || body.messageType === 'reminder')
     && [body.guestId, body.requestId].every((id) => typeof id === 'string' && uuidPattern.test(id))
     && typeof body.phone === 'string' && phonePattern.test(body.phone);
 }
 
-export async function getDashboardStatuses(db, weddingId) {
+export async function getDashboardStatuses(db, weddingId, type = 'invitation') {
   const result = await db.query(`
     select distinct on (guest_id) guest_id as "guestId", coalesce(delivery_status, state) as state,
            error_code as "errorCode", created_at as "createdAt",
            state in ('submitting', 'accepted', 'unconfirmed') as "blocksRetry"
-    from shaadi_whatsapp_pilot.dashboard_invites
+    from ${messageTable(type)}
     where wedding_id = $1
     order by guest_id, (state in ('submitting', 'accepted', 'unconfirmed')) desc, created_at desc, id desc
   `, [weddingId]);
@@ -64,6 +66,9 @@ async function optedOut(db, recipient) {
       select 'bsuid:' || recipient_user_id from shaadi_whatsapp_pilot.dashboard_invites
       where recipient = $1 and recipient_user_id is not null
       union
+      select 'bsuid:' || recipient_user_id from shaadi_whatsapp_pilot.dashboard_reminders
+      where recipient = $1 and recipient_user_id is not null
+      union
       select 'bsuid:' || user_id from shaadi_whatsapp_pilot.events
       where sender_id = $2 and recipient = $1 and user_id is not null
     )
@@ -74,12 +79,13 @@ async function optedOut(db, recipient) {
   return result.rowCount > 0;
 }
 
-async function reserveInvite(db, settings, data) {
+async function reserveMessage(db, settings, data) {
   const client = await db.connect();
   try {
     await client.query('begin');
     await client.query('select pg_advisory_xact_lock($1::bigint)', [inviteLock]);
-    if (await optedOut(client, data.recipient)) {
+    const recipientOptedOut = await optedOut(client, data.recipient);
+    if (recipientOptedOut) {
       await client.query('commit');
       return { error: 'This guest has opted out of WhatsApp messages from Shaadi Nyota.' };
     }
@@ -92,7 +98,7 @@ async function reserveInvite(db, settings, data) {
       return { error: 'Shaadi Nyota reached its WhatsApp sending limit for the last 24 hours.', stopBatch: true };
     }
     const insert = await client.query(`
-      insert into shaadi_whatsapp_pilot.dashboard_invites (id, wedding_id, guest_id, recipient, consent_confirmed_by)
+      insert into ${messageTable(data.type)} (id, wedding_id, guest_id, recipient, consent_confirmed_by)
       values ($1, $2, $3, $4, $5)
       on conflict do nothing
     `, [data.requestId, data.weddingId, data.guestId, data.recipient, data.operatorId]);
@@ -100,7 +106,9 @@ async function reserveInvite(db, settings, data) {
       await client.query('insert into shaadi_whatsapp_pilot.dashboard_send_quota (id) values ($1)', [data.requestId]);
     }
     await client.query('commit');
-    return insert.rowCount ? null : { error: 'An invitation is already recorded or being sent for this guest. Refresh the status before trying again.' };
+    if (insert.rowCount) return null;
+    const message = data.type === 'reminder' ? 'An RSVP reminder' : 'An invitation';
+    return { error: message + ' is already recorded or being sent for this guest. Refresh the status before trying again.' };
   } catch (error) {
     await client.query('rollback').catch(() => {});
     throw error;
@@ -114,12 +122,41 @@ function savedMobile(value) {
   return parsed?.isValid() ? parsed.number : '';
 }
 
-export async function sendDashboardInvite(db, config, settings, access, body) {
+async function reminderIssue(db, weddingId, guest) {
+  if (!guest.guest_message_history?.length) {
+    const previous = await db.query(`
+      select 1 from shaadi_whatsapp_pilot.dashboard_invites
+      where wedding_id = $1 and guest_id = $2 and state = 'accepted'
+        and delivery_status is distinct from 'failed'
+      limit 1
+    `, [weddingId, guest.id]);
+    if (!previous.rowCount) return 'Send or record this guest’s invitation before sending an RSVP reminder.';
+  }
+  const answered = new Set((guest.rsvp_responses ?? []).map(({ event_id }) => event_id));
+  const hasUnansweredEvents = guest.guest_event_invites?.some(({ event_id }) => !answered.has(event_id));
+  return hasUnansweredEvents ? null : 'This guest has no unanswered RSVPs for their invited events.';
+}
+
+export async function sendDashboardMessage(db, config, settings, access, body) {
   const { wedding, client, operatorId } = access;
   if (settings.dailyLimit === 0 || !isWeddingEligible(wedding)) return { error: 'WhatsApp sending is unavailable for this wedding.', stopBatch: true };
 
-  const { data: guest, error: lookupError } = await client.from('guests')
-    .select('id,guest_name,phone,invite_code').eq('wedding_id', wedding.id).eq('id', body.guestId).maybeSingle();
+  const type = body.messageType ?? 'invitation';
+  const isReminder = type === 'reminder';
+  const templateKind = isReminder ? 'reminder' : 'invite';
+  let guestQuery = client.from('guests')
+    .select(isReminder
+      ? 'id,guest_name,phone,invite_code,guest_event_invites(event_id),rsvp_responses(event_id),guest_message_history(id)'
+      : 'id,guest_name,phone,invite_code')
+    .eq('wedding_id', wedding.id).eq('id', body.guestId);
+  if (isReminder) {
+    const templateIssue = await checkTemplate(config, templateKind);
+    if (templateIssue) return { error: templateIssue };
+    guestQuery = guestQuery.eq('guest_message_history.message_type', 'invitation')
+      .eq('guest_message_history.wedding_id', wedding.id).limit(1, { referencedTable: 'guest_message_history' })
+      .eq('guest_event_invites.wedding_id', wedding.id).eq('rsvp_responses.wedding_id', wedding.id);
+  }
+  const { data: guest, error: lookupError } = await guestQuery.maybeSingle();
   if (lookupError) throw lookupError;
   if (!guest) return { error: 'Save this guest under the selected wedding before sending.' };
   const recipient = savedMobile(guest.phone);
@@ -132,19 +169,24 @@ export async function sendDashboardInvite(db, config, settings, access, body) {
     return { error: 'Save the guest name and wedding names before sending the personalised invitation.' };
   }
 
-  const templateIssue = await checkTemplate(config);
-  if (templateIssue) return { error: templateIssue, stopBatch: true };
-  const reservationIssue = await reserveInvite(db, settings, {
-    requestId: body.requestId, weddingId: wedding.id, guestId: guest.id, recipient, operatorId,
+  if (isReminder) {
+    const issue = await reminderIssue(db, wedding.id, guest);
+    if (issue) return { error: issue };
+  } else {
+    const issue = await checkTemplate(config);
+    if (issue) return { error: issue, stopBatch: true };
+  }
+  const reservationIssue = await reserveMessage(db, settings, {
+    requestId: body.requestId, weddingId: wedding.id, guestId: guest.id, recipient, operatorId, type,
   });
   if (reservationIssue) return reservationIssue;
 
   const stopped = await optedOut(db, recipient);
   const outcome = stopped ? { state: 'cancelled' } : await submitToMeta(
-    { ...config, recipient, guestName, coupleNames, invitePath }, 'invite', callbackPrefix + body.requestId,
+    { ...config, recipient, guestName, coupleNames, invitePath }, templateKind, callbackPrefixes[type] + body.requestId,
   );
   await db.query(`
-    update shaadi_whatsapp_pilot.dashboard_invites
+    update ${messageTable(type)}
     set state = $2, provider_id = $3, error_code = $4,
         recipient_user_id = coalesce($5, recipient_user_id)
     where id = $1 and state = 'submitting'
@@ -172,12 +214,16 @@ export async function recordDashboardWebhook(db, payload) {
   }
   for (const { statuses = [] } of changes) {
     for (const status of statuses) {
-      const callback = typeof status.biz_opaque_callback_data === 'string' && status.biz_opaque_callback_data.startsWith(callbackPrefix)
-        ? status.biz_opaque_callback_data.slice(callbackPrefix.length) : '';
+      const callbackData = status.biz_opaque_callback_data;
+      if (typeof callbackData !== 'string') continue;
+      const match = Object.entries(callbackPrefixes).find(([, prefix]) => callbackData.startsWith(prefix));
+      if (!match) continue;
+      const [type, prefix] = match;
+      const callback = callbackData.slice(prefix.length);
       if (!uuidPattern.test(callback) || !status.id || !deliveryEvents.includes(status.status)) continue;
 
       await db.query(`
-        update shaadi_whatsapp_pilot.dashboard_invites
+        update ${messageTable(type)}
         set state = 'accepted', provider_id = $2, delivery_status = $3,
             recipient_user_id = coalesce($4, recipient_user_id), error_code = $5
         where id = $1 and (provider_id is null or provider_id = $2)

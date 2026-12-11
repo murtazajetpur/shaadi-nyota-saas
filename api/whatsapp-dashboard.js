@@ -1,6 +1,6 @@
 import { connectDatabase, json, readProductionConfig, uuidPattern } from '../server/whatsapp-pilot.js';
 import {
-  getDashboardStatuses, getWeddingAccess, isDashboardInvite, isWeddingEligible, readDashboardSettings, sendDashboardInvite,
+  getDashboardStatuses, getWeddingAccess, isDashboardMessage, isWeddingEligible, readDashboardSettings, sendDashboardMessage,
 } from '../server/whatsapp-dashboard.js';
 
 export default {
@@ -19,17 +19,18 @@ export default {
       const db = connectDatabase(config);
       if (request.method === 'POST') {
         const body = await request.json().catch(() => null);
-        if (!isDashboardInvite(body)) return json({ error: 'Select a saved guest and confirm their WhatsApp consent.' }, 400);
-        const issue = await sendDashboardInvite(db, config, settings, access, body);
+        if (!isDashboardMessage(body)) return json({ error: 'Select a saved guest and confirm their WhatsApp consent.' }, 400);
+        const issue = await sendDashboardMessage(db, config, settings, access, body);
         if (issue) return json(issue, 409);
       }
-      return json({
-        sendingEnabled: settings.dailyLimit > 0 && isWeddingEligible(access.wedding),
-        invites: await getDashboardStatuses(db, weddingId),
-      });
+      const [invites, reminders] = await Promise.all([
+        getDashboardStatuses(db, weddingId),
+        getDashboardStatuses(db, weddingId, 'reminder'),
+      ]);
+      return json({ sendingEnabled: settings.dailyLimit > 0 && isWeddingEligible(access.wedding), invites, reminders });
     } catch (error) {
       console.error('WhatsApp dashboard action failed:', error instanceof Error ? error.name : 'unknown');
-      return json({ error: 'Could not verify the invitation status. Refresh it before trying again.' }, 503);
+      return json({ error: 'Could not verify the WhatsApp status. Refresh it before trying again.' }, 503);
     }
   },
 };

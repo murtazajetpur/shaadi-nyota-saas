@@ -5062,6 +5062,7 @@
 }
 
 .dashboard-whatsapp-dialog {
+    box-sizing: border-box;
     width: min(100% - 32px, 460px);
     max-height: calc(100% - 32px);
     margin: auto;
@@ -5098,7 +5099,6 @@
 }
 
 .dashboard-whatsapp-batch {
-    box-sizing: border-box;
     width: min(100% - 32px, 520px);
 }
 

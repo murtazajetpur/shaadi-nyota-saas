@@ -11,7 +11,10 @@ type InviteStatus = {
 export type DashboardWhatsAppState = {
   sendingEnabled: boolean;
   invites: InviteStatus[];
+  reminders?: InviteStatus[];
 };
+
+export type DashboardWhatsAppMessageType = 'invitation' | 'reminder';
 
 export type DashboardWhatsAppGuest = { id: string; name: string; phone: string };
 
@@ -50,7 +53,7 @@ export function isDashboardWhatsAppSent(state: string | undefined) {
 export async function requestDashboardWhatsApp(
   weddingId: string,
   token: string,
-  options: { signal?: AbortSignal; invite?: { guestId: string; phone: string } } = {},
+  options: { signal?: AbortSignal; invite?: { guestId: string; phone: string; messageType?: DashboardWhatsAppMessageType } } = {},
 ): Promise<DashboardWhatsAppState | null> {
   const query = new URLSearchParams({ weddingId });
   const response = await fetch('/api/whatsapp-dashboard?' + query, {

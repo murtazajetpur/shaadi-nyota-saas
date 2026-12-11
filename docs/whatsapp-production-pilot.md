@@ -51,3 +51,9 @@ Set `WHATSAPP_DASHBOARD_WEDDING_IDS` in Production to the selected weddings’ S
 After deployment, open **Invitations**, find a saved test guest with a valid phone number, and choose **Send with Shaadi Nyota**. Confirm the guest agreed to receive the wedding invitation from this sender. Refresh status for delivery updates. The shared production webhook records STOP for future dashboard sends across enabled weddings. Set the daily limit to `0` to pause sending while keeping webhook processing active.
 
 The English template with the dynamic RSVP button must be Active in Meta for both the admin pilot and dashboard sending.
+
+## RSVP reminders for selected weddings
+
+Apply [the reminder migration](../supabase/add_whatsapp_dashboard_reminders.sql) after the dashboard sending migration. Meta must approve the English template named `shaadi_nyota_rsvp_reminder_en` with two numbered body variables and `https://www.shaadinyota.com/{{1}}` as the first button. The dashboard looks it up on the same messaging account.
+
+In Individual Invitations, choose **Remind with Shaadi Nyota** for a guest who was already invited and has an unanswered RSVP. Confirm that they agreed to receive a reminder on WhatsApp. The dashboard sends one reminder per guest, tracks its delivery, and applies the same daily quota and STOP opt-outs as invitations.

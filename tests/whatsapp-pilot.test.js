@@ -65,6 +65,9 @@ before(async () => {
   await owner.query(migration);
   await owner.query(migration);
   await owner.query(await readFile(new URL('../supabase/add_whatsapp_dashboard_sending.sql', import.meta.url), 'utf8'));
+  const reminderMigration = await readFile(new URL('../supabase/add_whatsapp_dashboard_reminders.sql', import.meta.url), 'utf8');
+  await owner.query(reminderMigration);
+  await owner.query(reminderMigration);
   const role = await owner.query("select rolcanlogin from pg_roles where rolname = 'shaadi_whatsapp_pilot'");
   assert.equal(role.rows[0].rolcanlogin, false);
   await owner.query('alter role shaadi_whatsapp_pilot login');
@@ -106,7 +109,7 @@ function action(consentConfirmed = true) {
 }
 
 async function setup(context) {
-  await owner.query('truncate shaadi_whatsapp_pilot.sends, shaadi_whatsapp_pilot.events, shaadi_whatsapp_pilot.dashboard_invites, shaadi_whatsapp_pilot.sender_opt_outs, shaadi_whatsapp_pilot.dashboard_send_quota');
+  await owner.query('truncate shaadi_whatsapp_pilot.sends, shaadi_whatsapp_pilot.events, shaadi_whatsapp_pilot.dashboard_invites, shaadi_whatsapp_pilot.dashboard_reminders, shaadi_whatsapp_pilot.sender_opt_outs, shaadi_whatsapp_pilot.dashboard_send_quota');
   context.mock.method(Pool.prototype, 'connect', function (...args) {
     return connect.apply(this === owner || this === runner ? this : runner, args);
   });
@@ -119,7 +122,10 @@ async function setup(context) {
     }
   });
   const sent = [];
-  const provider = { status: 'APPROVED', buttonUrl, statusCode: 200 };
+  const provider = { status: 'APPROVED', buttonUrl, statusCode: 200, reminderStatus: 'APPROVED', reminderButtonUrl: buttonUrl };
+  const guestRsvp = Object.fromEntries([guestId, otherGuestId].map((id) => [id, {
+    manualInvitation: false, invitedEvents: [{ event_id: 'event-one' }, { event_id: 'event-two' }], answeredEvents: [],
+  }]));
   context.mock.method(globalThis, 'fetch', async (input, options = {}) => {
     const url = new URL(input);
     if (url.hostname === 'graph.facebook.com') {
@@ -133,6 +139,17 @@ async function setup(context) {
             { type: 'BUTTONS', buttons: [{ type: 'URL', url: provider.buttonUrl }] },
           ],
         });
+      }
+      if (url.pathname === '/v27.0/' + account + '/message_templates') {
+        assert.equal(url.searchParams.get('name'), 'shaadi_nyota_rsvp_reminder_en');
+        return Response.json({ data: [{
+          name: 'shaadi_nyota_rsvp_reminder_en', language: 'en', status: provider.reminderStatus,
+          parameter_format: 'POSITIONAL',
+          components: [
+            { type: 'BODY', text: 'Dear {{1}}, a reminder. With love, {{2}}. Reply STOP to opt out.' },
+            { type: 'BUTTONS', buttons: [{ type: 'URL', url: provider.reminderButtonUrl }] },
+          ],
+        }] });
       }
       assert.equal(url.pathname, '/v27.0/' + sender + '/messages');
       sent.push(JSON.parse(options.body));
@@ -159,12 +176,25 @@ async function setup(context) {
       const id = url.searchParams.get('id')?.slice(3);
       const wedding = url.searchParams.get('wedding_id')?.slice(3);
       const belongs = (id === guestId && wedding === weddingId) || (id === otherGuestId && wedding === otherWeddingId);
-      return Response.json(belongs ? [{ id, guest_name: 'Test guest', phone: '+' + phone, invite_code: 'guest-123' }] : []);
+      if (!belongs) return Response.json([]);
+      const guest = { id, guest_name: 'Test guest', phone: '+' + phone, invite_code: 'guest-123' };
+      if (url.searchParams.get('select')?.includes('guest_event_invites')) {
+        assert.equal(url.searchParams.get('guest_message_history.message_type'), 'eq.invitation');
+        for (const key of ['guest_message_history', 'guest_event_invites', 'rsvp_responses']) {
+          assert.equal(url.searchParams.get(key + '.wedding_id'), 'eq.' + wedding);
+        }
+        const { invitedEvents, answeredEvents, manualInvitation } = guestRsvp[id];
+        Object.assign(guest, {
+          guest_event_invites: invitedEvents, rsvp_responses: answeredEvents,
+          guest_message_history: manualInvitation ? [{ id: 'manual-invitation' }] : [],
+        });
+      }
+      return Response.json([guest]);
     }
     assert.equal(url.pathname, '/rest/v1/rpc/is_admin');
     return Response.json(token === 'Bearer operator-token');
   });
-  return { provider, sent };
+  return { provider, sent, guestRsvp };
 }
 
 test('The pilot is disabled outside explicitly configured production and accepts only a personalised invite path', () => {
@@ -333,6 +363,84 @@ test('Dashboard sends once, reconciles a late receipt, and honours a BSUID opt-o
   const second = await dashboardRequest(dashboardInvite(otherGuestId), { id: otherWeddingId, token: 'other-owner' });
   assert.equal(second.status, 409);
   assert.match((await second.json()).error, /opted out/);
+  assert.equal(sent.length, 1);
+});
+
+test('Reminders require a prior invitation and at least one unanswered event', withDb, async (context) => {
+  const { sent, guestRsvp } = await setup(context);
+  const reminder = () => ({ ...dashboardInvite(), messageType: 'reminder' });
+  assert.equal((await dashboardRequest({ ...reminder(), messageType: 'other' })).status, 400);
+  assert.equal((await dashboardRequest({ ...reminder(), consentConfirmed: false })).status, 400);
+  const withoutInvite = await dashboardRequest(reminder());
+  assert.equal(withoutInvite.status, 409);
+  assert.match((await withoutInvite.json()).error, /Send or record/);
+
+  guestRsvp[guestId].manualInvitation = true;
+  guestRsvp[guestId].answeredEvents = [{ event_id: 'event-one', status: 'maybe' }, { event_id: 'event-two', status: 'no' }];
+  const answered = await dashboardRequest(reminder());
+  assert.equal(answered.status, 409);
+  assert.match((await answered.json()).error, /no unanswered RSVPs/);
+  const attempts = await owner.query('select count(*) from shaadi_whatsapp_pilot.dashboard_send_quota');
+  assert.equal(Number(attempts.rows[0].count), 0);
+  assert.equal(sent.length, 0);
+});
+
+test('An approved reminder uses its own template and webhook delivery status and is sent once', withDb, async (context) => {
+  const { provider, sent, guestRsvp } = await setup(context);
+  assert.equal((await dashboardRequest(dashboardInvite())).status, 200);
+  guestRsvp[guestId].answeredEvents = [{ event_id: 'event-one', status: 'yes' }];
+
+  const reminder = () => ({ ...dashboardInvite(), messageType: 'reminder' });
+  provider.reminderStatus = 'PENDING';
+  const pending = await dashboardRequest(reminder());
+  assert.equal(pending.status, 409);
+  assert.match((await pending.json()).error, /reminder template must be Active/);
+  provider.reminderStatus = 'APPROVED';
+  provider.reminderButtonUrl = 'https://www.shaadinyota.com/templates/classic-envelope';
+  const staticLink = await dashboardRequest(reminder());
+  assert.equal(staticLink.status, 409);
+  assert.match((await staticLink.json()).error, /dynamic Shaadi Nyota URL/);
+  assert.equal(sent.length, 1);
+
+  provider.reminderButtonUrl = buttonUrl;
+  const responses = await Promise.all([dashboardRequest(reminder()), dashboardRequest(reminder())]);
+  assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 409]);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].template.name, 'shaadi_nyota_rsvp_reminder_en');
+  assert.equal(sent[1].template.components[1].parameters[0].text, 'test-wedding/invite/guest-123');
+  assert.match(sent[1].biz_opaque_callback_data, /^dashboard-reminder:/);
+
+  await eventRequest({ statuses: [{
+    id: 'wamid-2', status: 'delivered', recipient_id: phone, recipient_user_id: 'US.reminder',
+    biz_opaque_callback_data: sent[1].biz_opaque_callback_data, timestamp: timestamp(),
+  }] });
+  const status = await (await dashboardRequest()).json();
+  assert.equal(status.invites[0].state, 'accepted');
+  assert.equal(status.reminders[0].state, 'delivered');
+  assert.equal(status.reminders[0].blocksRetry, true);
+});
+
+test('Reminders honour the shared send cap and sender opt-outs', withDb, async (context) => {
+  const { sent, guestRsvp } = await setup(context);
+  guestRsvp[guestId].manualInvitation = true;
+  process.env.WHATSAPP_DASHBOARD_DAILY_LIMIT = '1';
+  assert.equal((await dashboardRequest({ ...dashboardInvite(), messageType: 'reminder' })).status, 200);
+  const invite = await dashboardRequest(dashboardInvite(otherGuestId), { id: otherWeddingId, token: 'other-owner' });
+  assert.equal(invite.status, 409);
+  assert.match((await invite.json()).error, /sending limit/);
+
+  // Reconcile the reminder before STOP to exercise an identity learned only through a reminder.
+  await eventRequest({ statuses: [{
+    id: 'wamid-1', status: 'sent', recipient_id: phone, recipient_user_id: 'US.reminder',
+    biz_opaque_callback_data: sent[0].biz_opaque_callback_data, timestamp: timestamp(),
+  }] });
+  await eventRequest({ messages: [{ ...message('reminder-stop', 'STOP'), from: undefined, from_user_id: 'US.reminder' }] });
+  process.env.WHATSAPP_DASHBOARD_DAILY_LIMIT = '5';
+  guestRsvp[otherGuestId].manualInvitation = true;
+  const stopped = await dashboardRequest({ ...dashboardInvite(otherGuestId), messageType: 'reminder' },
+    { id: otherWeddingId, token: 'other-owner' });
+  assert.equal(stopped.status, 409);
+  assert.match((await stopped.json()).error, /opted out/);
   assert.equal(sent.length, 1);
 });
 
