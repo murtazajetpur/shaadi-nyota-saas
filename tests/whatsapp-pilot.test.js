@@ -394,7 +394,9 @@ test('An approved reminder uses its own template and webhook delivery status and
   provider.reminderStatus = 'PENDING';
   const pending = await dashboardRequest(reminder());
   assert.equal(pending.status, 409);
-  assert.match((await pending.json()).error, /reminder template must be Active/);
+  const pendingResponse = await pending.json();
+  assert.equal(pendingResponse.stopBatch, true);
+  assert.match(pendingResponse.error, /reminder template must be Active/);
   provider.reminderStatus = 'APPROVED';
   provider.reminderButtonUrl = 'https://www.shaadinyota.com/templates/classic-envelope';
   const staticLink = await dashboardRequest(reminder());

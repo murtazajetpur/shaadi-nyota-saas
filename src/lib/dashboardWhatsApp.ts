@@ -75,10 +75,11 @@ export async function requestDashboardWhatsApp(
   return data;
 }
 
-export async function sendDashboardWhatsAppBatch({ weddingId, token, guests, signal, onResult }: {
+export async function sendDashboardWhatsAppBatch({ weddingId, token, guests, messageType = 'invitation', signal, onResult }: {
   weddingId: string;
   token: string;
   guests: DashboardWhatsAppGuest[];
+  messageType?: DashboardWhatsAppMessageType;
   signal: AbortSignal;
   onResult: (guestId: string, result: DashboardWhatsAppBatchResult, state?: DashboardWhatsAppState) => void;
 }): Promise<string> {
@@ -87,13 +88,14 @@ export async function sendDashboardWhatsAppBatch({ weddingId, token, guests, sig
 
     try {
       const state = await requestDashboardWhatsApp(weddingId, token, {
-        invite: { guestId: guest.id, phone: guest.phone },
+        invite: { guestId: guest.id, phone: guest.phone, messageType },
         signal: AbortSignal.timeout(45_000),
       });
-      const invitation = state?.invites.find(({ guestId }) => guestId === guest.id);
+      const statuses = messageType === 'reminder' ? state?.reminders : state?.invites;
+      const invitation = statuses?.find(({ guestId }) => guestId === guest.id);
       onResult(guest.id, { kind: 'recorded', invitation }, state ?? undefined);
       if (!invitation || invitation.state === 'unconfirmed' || invitation.state === 'submitting') {
-        return 'Sending paused because the last invitation outcome could not be confirmed. Refresh status before retrying.';
+        return 'Sending paused because the last message outcome could not be confirmed. Refresh status before retrying.';
       }
       if (!state?.sendingEnabled) return 'WhatsApp sending is unavailable for this wedding.';
     } catch (error) {
@@ -105,7 +107,7 @@ export async function sendDashboardWhatsAppBatch({ weddingId, token, guests, sig
         }
       }
       onResult(guest.id, { kind: 'recorded' });
-      return 'Sending paused because the last invitation outcome could not be confirmed. Refresh status before retrying.';
+      return 'Sending paused because the last message outcome could not be confirmed. Refresh status before retrying.';
     }
   }
   return '';

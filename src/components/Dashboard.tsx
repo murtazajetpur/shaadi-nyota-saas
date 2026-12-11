@@ -1145,7 +1145,7 @@ export default function Dashboard({
     const [rsvpResponses, setRsvpResponses] = useState<StoredRsvpResponse[]>(loadStoredRsvpResponses);
     const [isRsvpLoading, setIsRsvpLoading] = useState(false);
     const [guestMessageHistory, setGuestMessageHistory] = useState<GuestMessageHistoryEntry[]>([]);
-    const [dashboardWhatsAppBatch, setDashboardWhatsAppBatch] = useState<WhatsAppBatchGuest[] | null>(null);
+    const [dashboardWhatsAppBatch, setDashboardWhatsAppBatch] = useState<{ guests: WhatsAppBatchGuest[]; messageType: DashboardWhatsAppMessageType } | null>(null);
     const [dashboardWhatsAppGuest, setDashboardWhatsAppGuest] = useState<(DashboardWhatsAppGuest & { messageType: DashboardWhatsAppMessageType }) | null>(null);
     const [isGuestMessageHistoryLoading, setIsGuestMessageHistoryLoading] = useState(false);
     const [whatsAppMessageMode, setWhatsAppMessageMode] = useState<GuestMessageType>('invitation');
@@ -3093,27 +3093,35 @@ export default function Dashboard({
         getGuestInvitationReadiness(guest).ready
     );
 
-    const reviewDashboardWhatsAppBatch = () => {
+    const reviewDashboardWhatsAppBatch = (messageType: DashboardWhatsAppMessageType) => {
         const selectedIds = new Set(selectedGuestIds);
         const recipients = weddingData.rsvp.guests.filter((guest) => selectedIds.has(guest.id)).map((guest) => {
-            const existing = dashboardInviteStatuses.get(guest.id);
+            const isReminder = messageType === 'reminder';
+            const existing = (isReminder ? dashboardReminderStatuses : dashboardInviteStatuses).get(guest.id);
             const alreadyInvited = guestMessageHistoryByGuestId.get(guest.id)?.some((entry) => entry.messageType === 'invitation');
             const readiness = getGuestInvitationReadiness(guest);
             const phone = validateGuestPhone(guest.phone ?? '').canonicalPhone;
             let excludedReason = readiness.message || (!phone ? 'Add a valid phone number.' : '');
-            if (existing?.blocksRetry) excludedReason = dashboardWhatsAppLabel(existing.state);
-            else if (alreadyInvited) excludedReason = 'Already marked as invited';
+            if (existing?.blocksRetry) {
+                excludedReason = isReminder ? 'Reminder already recorded' : dashboardWhatsAppLabel(existing.state);
+            } else if (isReminder) {
+                excludedReason ||= getDashboardReminderIssue(guest.id);
+            } else if (alreadyInvited) {
+                excludedReason = 'Already marked as invited';
+            }
             return { id: guest.id, name: guest.guestName.trim() || 'Unnamed guest', phone: phone ?? '', excludedReason };
         });
-        if (recipients.length) setDashboardWhatsAppBatch(recipients);
+        if (recipients.length) setDashboardWhatsAppBatch({ guests: recipients, messageType });
     };
 
-    const canSendDashboardReminder = (guestId: string) => {
+    const getDashboardReminderIssue = (guestId: string) => {
+        if (isRsvpLoading) return 'Wait for RSVP responses to load';
         const pending = rsvpAnalytics.guestSummaryById.get(guestId)?.eventStatuses.some(({ status }) => status === 'pending');
         const inviteState = dashboardInviteStatuses.get(guestId)?.state;
         const invitationRecorded = inviteState === 'accepted' || isDashboardWhatsAppSent(inviteState)
             || guestMessageHistoryByGuestId.get(guestId)?.some(({ messageType }) => messageType === 'invitation');
-        return !isRsvpLoading && Boolean(pending && invitationRecorded);
+        if (!invitationRecorded) return 'Send the invitation first';
+        return pending ? '' : 'No unanswered RSVPs';
     };
 
     const getGuestReminderSummary = (guestId: string, manualReminders: GuestMessageHistoryEntry[]) => {
@@ -3146,7 +3154,7 @@ export default function Dashboard({
                         {invite ? 'Shaadi Nyota · ' + dashboardWhatsAppLabel(invite.state) : 'Send with Shaadi Nyota'}
                     </button>
                 ) : invite && <span>{'Shaadi Nyota · ' + dashboardWhatsAppLabel(invite.state)}</span>}
-                {ready && (reminder || (sendingEnabled && canSendDashboardReminder(guest.id))) ? (
+                {ready && (reminder || (sendingEnabled && !getDashboardReminderIssue(guest.id))) ? (
                     <button type="button" onClick={() => openMessage('reminder')}>
                         {reminder ? 'RSVP reminder · ' + dashboardWhatsAppLabel(reminder.state) : 'Remind with Shaadi Nyota'}
                     </button>
@@ -4622,7 +4630,8 @@ export default function Dashboard({
                             <DashboardWhatsAppBatchDialog
                                 weddingId={supabaseWeddingId}
                                 token={dashboardAccessToken}
-                                guests={dashboardWhatsAppBatch}
+                                guests={dashboardWhatsAppBatch.guests}
+                                messageType={dashboardWhatsAppBatch.messageType}
                                 state={dashboardWhatsApp.state}
                                 onChange={dashboardWhatsApp.setState}
                                 onClose={() => setDashboardWhatsAppBatch(null)}
@@ -4634,7 +4643,7 @@ export default function Dashboard({
                                 token={dashboardAccessToken}
                                 guest={dashboardWhatsAppGuest}
                                 messageType={dashboardWhatsAppGuest.messageType}
-                                allowSending={dashboardWhatsAppGuest.messageType === 'invitation' || canSendDashboardReminder(dashboardWhatsAppGuest.id)}
+                                allowSending={dashboardWhatsAppGuest.messageType === 'invitation' || !getDashboardReminderIssue(dashboardWhatsAppGuest.id)}
                                 state={dashboardWhatsApp.state}
                                 onChange={dashboardWhatsApp.setState}
                                 onClose={() => setDashboardWhatsAppGuest(null)}
@@ -4676,9 +4685,14 @@ export default function Dashboard({
                             </div>
                             <div className="dashboard-header-actions">
                                 {dashboardWhatsApp.state?.sendingEnabled && selectedGuestIds.length > 0 && (
-                                    <button className="dashboard-primary-btn secondary" type="button" onClick={reviewDashboardWhatsAppBatch}>
-                                        Send WhatsApp to selected ({selectedGuestIds.length})
-                                    </button>
+                                    <>
+                                        <button className="dashboard-primary-btn secondary" type="button" onClick={() => reviewDashboardWhatsAppBatch('invitation')}>
+                                            Send WhatsApp to selected ({selectedGuestIds.length})
+                                        </button>
+                                        <button className="dashboard-primary-btn secondary" type="button" onClick={() => reviewDashboardWhatsAppBatch('reminder')}>
+                                            Send WhatsApp reminders to selected ({selectedGuestIds.length})
+                                        </button>
+                                    </>
                                 )}
                                 {selectedGuestIds.length > 0 && (
                                     <button className="dashboard-primary-btn secondary delete-selected-btn" type="button" onClick={deleteSelectedGuests}>

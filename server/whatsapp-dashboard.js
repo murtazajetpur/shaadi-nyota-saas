@@ -151,7 +151,7 @@ export async function sendDashboardMessage(db, config, settings, access, body) {
     .eq('wedding_id', wedding.id).eq('id', body.guestId);
   if (isReminder) {
     const templateIssue = await checkTemplate(config, templateKind);
-    if (templateIssue) return { error: templateIssue };
+    if (templateIssue) return { error: templateIssue, stopBatch: true };
     guestQuery = guestQuery.eq('guest_message_history.message_type', 'invitation')
       .eq('guest_message_history.wedding_id', wedding.id).limit(1, { referencedTable: 'guest_message_history' })
       .eq('guest_event_invites.wedding_id', wedding.id).eq('rsvp_responses.wedding_id', wedding.id);

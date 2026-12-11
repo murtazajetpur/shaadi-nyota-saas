@@ -13,7 +13,7 @@ function accepted(guestId) {
   });
 }
 
-function runBatch(t, respond, controller = new AbortController()) {
+function runBatch(t, respond, controller = new AbortController(), messageType = 'invitation') {
   const requests = [];
   const results = [];
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
@@ -22,7 +22,7 @@ function runBatch(t, respond, controller = new AbortController()) {
     return respond(request);
   });
   const completion = sendDashboardWhatsAppBatch({
-    weddingId: 'test-wedding', token: 'mock-token', guests, signal: controller.signal,
+    weddingId: 'test-wedding', token: 'mock-token', guests, messageType, signal: controller.signal,
     onResult: (id, result) => results.push({ id, ...result }),
   });
   return { requests, results, completion };
@@ -74,4 +74,20 @@ test('Stopping a batch preserves the current result and submits no further invit
   assert.match(await batch.completion, /Sending stopped/);
   assert.equal(batch.requests.length, 1);
   assert.equal(batch.results[0].invitation.state, 'accepted');
+});
+
+test('A reminder batch uses reminder results, skips guest-specific conflicts, and pauses on a template issue', async (t) => {
+  const batch = runBatch(t, ({ guestId }) => {
+    if (guestId === guests[0].id) return Response.json({ error: 'No unanswered RSVPs.' }, { status: 409 });
+    if (guestId === guests[1].id) return Response.json({
+      sendingEnabled: true, invites: [{ guestId, state: 'read' }], reminders: [{ guestId, state: 'accepted' }],
+    });
+    return Response.json({ error: 'The reminder template must be Active.', stopBatch: true }, { status: 409 });
+  }, undefined, 'reminder');
+
+  assert.equal(await batch.completion, 'The reminder template must be Active.');
+  assert.deepEqual(batch.requests.map(({ guestId }) => guestId), guests.map(({ id }) => id));
+  assert.ok(batch.requests.every(({ messageType, consentConfirmed }) => messageType === 'reminder' && consentConfirmed));
+  assert.deepEqual(batch.results.map(({ kind }) => kind), ['skipped', 'recorded']);
+  assert.equal(batch.results[1].invitation.state, 'accepted');
 });
