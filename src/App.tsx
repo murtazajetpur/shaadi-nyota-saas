@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { Clock3, Link2Off, ShieldAlert } from 'lucide-react';
 import './App.css';
 import Admin from './components/Admin';
@@ -330,6 +330,8 @@ const runDashboardLoadRequest = async <T,>(
 function DashboardRoute() {
   const { user, session, loading, isConfigured } = useAuth();
   const userId = user?.id;
+  const hasAccessToken = Boolean(session?.access_token);
+  const getAccessToken = useEffectEvent(() => session?.access_token ?? '');
   const [ownedWedding, setOwnedWedding] = useState<OwnedWeddingRow | null>(null);
   const [dashboardWedding, setDashboardWedding] = useState<SampleWeddingData | null>(null);
   const [isCheckingWedding, setIsCheckingWedding] = useState(false);
@@ -337,13 +339,14 @@ function DashboardRoute() {
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
-    if (!isConfigured || loading || !userId || !session?.access_token) return;
+    if (!isConfigured || loading || !userId || !hasAccessToken) return;
+    const accessToken = getAccessToken();
 
     let cancelled = false;
     const loadDashboardWedding = async () => {
       setIsCheckingWedding(true);
       setWeddingError('');
-      const dataClient = createAuthenticatedDataClient(session.access_token);
+      const dataClient = createAuthenticatedDataClient(accessToken);
 
       try {
         const { wedding, error } = await runDashboardLoadRequest(
@@ -387,7 +390,7 @@ function DashboardRoute() {
     return () => {
       cancelled = true;
     };
-  }, [isConfigured, loadAttempt, loading, session?.access_token, userId]);
+  }, [hasAccessToken, isConfigured, loadAttempt, loading, userId]);
   if (!isConfigured) {
     return <Dashboard authNotice="Supabase env vars are missing, so the dashboard is running with development fallback data." />;
   }
@@ -798,7 +801,7 @@ function AppRoutes() {
   }
 
   if (isDashboard) {
-    return <DashboardRoute />;
+    return <DashboardRoute key={user?.id} />;
   }
 
   if (isAdmin) {
@@ -846,7 +849,7 @@ function AppRoutes() {
       );
     }
     if (secondSegment === 'whatsapp-pilot' && session?.access_token) {
-      return <WhatsAppPilotPage accessToken={session.access_token} />;
+      return <WhatsAppPilotPage key={user.id} accessToken={session.access_token} />;
     }
     if (secondSegment === 'weddings') {
       const weddingId = pathParts[2];
@@ -859,9 +862,9 @@ function AppRoutes() {
           />
         );
       }
-      return <AdminWeddingDetailRoute weddingId={weddingId} />;
+      return <AdminWeddingDetailRoute key={user.id + ':' + weddingId} weddingId={weddingId} />;
     }
-    return <Admin />;
+    return <Admin key={user.id} />;
   }
 
   return (

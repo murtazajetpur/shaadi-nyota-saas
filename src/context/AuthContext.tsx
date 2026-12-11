@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { isPasswordRecoveryCallback, isSupabaseConfigured, supabase } from '../lib/supabaseClient';
 
@@ -40,88 +40,83 @@ const getFriendlyError = (error: unknown) => {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [user, setUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<AuthProfile | null>(null);
+  const user = session?.user ?? null;
+  const userId = user?.id;
+  const [profileResult, setProfileResult] = useState<{
+    userId: string;
+    profile: AuthProfile | null;
+    error: string;
+  } | null>(null);
+  const profileRequest = useRef<AbortController | null>(null);
+  const [profileCheck, setProfileCheck] = useState(0);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(isPasswordRecoveryCallback);
   const [loading, setLoading] = useState(isSupabaseConfigured);
-  const [profileLoading, setProfileLoading] = useState(isSupabaseConfigured);
-  const [profileError, setProfileError] = useState('');
+  const currentProfile = profileResult?.userId === userId ? profileResult : null;
+  const profile = currentProfile?.profile ?? null;
+  const profileError = currentProfile?.error ?? '';
+  const profileLoading = loading || Boolean(userId && !currentProfile);
 
-  const loadProfile = async (currentUser: User | null) => {
-    if (!supabase || !currentUser) {
-      setProfile(null);
-      setProfileError('');
-      setProfileLoading(false);
-      return;
-    }
-
-    setProfileLoading(true);
-    setProfileError('');
-    const { data, error } = await supabase
+  const loadProfile = useCallback(async (currentUserId: string) => {
+    if (!supabase) return;
+    profileRequest.current?.abort();
+    const request = new AbortController();
+    profileRequest.current = request;
+    const { data, error, status } = await supabase
       .from('profiles')
       .select('id, full_name, phone, role')
-      .eq('id', currentUser.id)
+      .eq('id', currentUserId)
+      .abortSignal(request.signal)
       .maybeSingle();
 
-    if (error) {
-      console.warn('Unable to load auth profile', error);
-      setProfile(null);
-      setProfileError(error.message);
-    } else {
-      setProfile(data as AuthProfile | null);
-      setProfileError('');
-    }
-    setProfileLoading(false);
-  };
+    if (request.signal.aborted) return;
+    const result = {
+      userId: currentUserId,
+      profile: error ? null : data as AuthProfile | null,
+      error: error?.message ?? '',
+    };
+    if (error) console.warn('Unable to load auth profile', error);
+    const retryable = Boolean(error && (status === 0 || status === 408 || status === 429 || status >= 500));
+    setProfileResult((previous) => retryable && previous?.userId === currentUserId && previous.profile ? previous : result);
+  }, []);
 
   useEffect(() => {
-    if (!supabase) {
-      setLoading(false);
-      setProfileLoading(false);
-      return;
-    }
+    if (!supabase) return;
 
-    let isMounted = true;
-
-    // Subscribe before awaiting initialization so a fast recovery redirect cannot lose the event.
+    // INITIAL_SESSION provides the startup session. Recheck access in the background
+    // when Supabase reannounces or refreshes the same session.
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      if (!isMounted) return;
-
       setSession(nextSession);
-      setUser(nextSession?.user ?? null);
       setLoading(false);
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        setProfileCheck((version) => version + 1);
+      }
       if (event === 'PASSWORD_RECOVERY') {
         setIsPasswordRecovery(true);
       } else if (event === 'SIGNED_OUT') {
+        profileRequest.current?.abort();
+        setProfileResult(null);
         setIsPasswordRecovery(false);
       }
-
-      // Run profile I/O after the auth callback releases Supabase's initialization lock.
-      window.setTimeout(() => {
-        if (isMounted) void loadProfile(nextSession?.user ?? null);
-      }, 0);
     });
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!isMounted) return;
-
-      setSession(data.session);
-      setUser(data.session?.user ?? null);
-      setLoading(false);
-      window.setTimeout(() => {
-        if (isMounted) void loadProfile(data.session?.user ?? null);
-      }, 0);
-    });
-
-    return () => {
-      isMounted = false;
-      listener.subscription.unsubscribe();
-    };
+    return () => listener.subscription.unsubscribe();
   }, []);
 
-  const refreshProfile = async () => {
-    await loadProfile(user);
-  };
+  useEffect(() => {
+    if (!userId) return;
+    // Start profile I/O outside the auth callback, after Supabase has released its lock.
+    const timer = window.setTimeout(() => void loadProfile(userId), 0);
+    return () => {
+      window.clearTimeout(timer);
+      profileRequest.current?.abort();
+    };
+  }, [loadProfile, profileCheck, userId]);
+
+  const refreshProfile = useCallback(async () => {
+    if (!userId) return;
+    setProfileResult(null);
+    await loadProfile(userId);
+  }, [loadProfile, userId]);
 
   const signIn = async (email: string, password: string): Promise<AuthResult> => {
     if (!supabase) return { error: 'Supabase is not configured for this environment.' };
@@ -181,9 +176,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { error } = await supabase.auth.signOut();
     if (!error) {
       setSession(null);
-      setUser(null);
-      setProfile(null);
-      setProfileError('');
+      profileRequest.current?.abort();
+      setProfileResult(null);
       setIsPasswordRecovery(false);
     }
     return { error: error?.message ?? null };
@@ -204,7 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     updatePassword,
     signOut,
     refreshProfile,
-  }), [isPasswordRecovery, loading, profile, profileError, profileLoading, session, user]);
+  }), [isPasswordRecovery, loading, profile, profileError, profileLoading, refreshProfile, session, user]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

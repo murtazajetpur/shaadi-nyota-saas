@@ -240,6 +240,7 @@ const formatDate = (value: string | null) => {
 
 export default function Admin({ authNotice }: { authNotice?: string }) {
     const { user, profile, isConfigured, signOut } = useAuth();
+    const userId = user?.id;
     const [mockWeddings, setMockWeddings] = useState<SampleWeddingData[]>(loadMockWeddings);
     const [adminWeddings, setAdminWeddings] = useState<AdminWeddingRecord[]>([]);
     const [dataSource, setDataSource] = useState<AdminDataSource>('mock');
@@ -329,9 +330,9 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
         setAdminWeddings(weddings.map((wedding) => supabaseWeddingToRecord(wedding, countMap.get(wedding.id))));
         const allVisibleWeddingsAreOwnedByAdmin = Boolean(
             profile?.role === 'admin' &&
-            user?.id &&
+            userId &&
             weddings.length > 0 &&
-            weddings.every((wedding) => wedding.owner_id === user.id)
+            weddings.every((wedding) => wedding.owner_id === userId)
         );
         const visibilityWarning = allVisibleWeddingsAreOwnedByAdmin
             ? 'Admin query is unscoped, but Supabase returned only weddings owned by this user. If other weddings exist, update RLS so admins can read all weddings.'
@@ -354,7 +355,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
     useEffect(() => {
         void loadSupabaseWeddings();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isConfigured, user]);
+    }, [isConfigured, userId]);
 
     useEffect(() => {
         if (dataSource === 'mock') {
