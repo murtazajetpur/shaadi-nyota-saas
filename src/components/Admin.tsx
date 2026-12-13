@@ -22,10 +22,11 @@ import {
 } from '../data/sampleWeddingData';
 import { packageDetails, paymentStatusLabels } from '../data/paymentConfig';
 import { deleteAdminWedding } from '../lib/adminWeddingManagement';
+import { getVerifiedSandboxReceipts, paddleSandboxEnabled, sandboxPaymentVerifiedLabel } from '../lib/paddleSandbox';
 import { isSupabaseConfigured, supabase } from '../lib/supabaseClient';
 
 type WebsiteStatus = 'draft' | 'published' | 'suspended';
-type PaymentFilter = 'all' | PaymentStatus;
+type PaymentFilter = 'all' | 'sandbox_verified' | PaymentStatus;
 type WebsiteStatusFilter = 'all' | WebsiteStatus;
 type AdminDataSource = 'supabase' | 'mock';
 
@@ -52,6 +53,7 @@ interface AdminWeddingRecord {
     slug: string;
     packageType: PackageType;
     paymentStatus: PaymentStatus;
+    sandboxVerified?: boolean;
     websiteStatus: WebsiteStatus;
     displayName: string;
     pageTitle: string;
@@ -239,7 +241,9 @@ const formatDate = (value: string | null) => {
 };
 
 export default function Admin({ authNotice }: { authNotice?: string }) {
-    const { user, profile, isConfigured, signOut } = useAuth();
+    const { user, profile, session, isConfigured, signOut } = useAuth();
+    const sandboxAdminToken = paddleSandboxEnabled && profile?.role === 'admin' ? session?.access_token : undefined;
+    const [sandboxReceipts, setSandboxReceipts] = useState<Map<string, string>>(() => new Map());
     const userId = user?.id;
     const [mockWeddings, setMockWeddings] = useState<SampleWeddingData[]>(loadMockWeddings);
     const [adminWeddings, setAdminWeddings] = useState<AdminWeddingRecord[]>([]);
@@ -363,7 +367,37 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
         }
     }, [dataSource, mockWeddings, rsvpResponses]);
 
-    const summaries = useMemo(() => adminWeddings, [adminWeddings]);
+    useEffect(() => {
+        if (!sandboxAdminToken) return;
+        const token = sandboxAdminToken;
+        let controller: AbortController | undefined;
+        function refreshSandboxReceipts() {
+            controller?.abort();
+            const request = new AbortController();
+            controller = request;
+            void getVerifiedSandboxReceipts(token, request.signal).then((receipts) => {
+                if (!request.signal.aborted) setSandboxReceipts(receipts);
+            }).catch(() => {
+                // Continue showing any previously verified sandbox receipts.
+            });
+        }
+        refreshSandboxReceipts();
+        window.addEventListener('focus', refreshSandboxReceipts);
+        return () => {
+            controller?.abort();
+            window.removeEventListener('focus', refreshSandboxReceipts);
+        };
+    }, [sandboxAdminToken]);
+
+    const summaries = useMemo(() => {
+        if (!sandboxAdminToken || dataSource !== 'supabase') return adminWeddings;
+        return adminWeddings.map((wedding) => (
+            wedding.websiteStatus === 'draft' && wedding.paymentStatus !== 'paid'
+                && sandboxReceipts.get(wedding.id) === wedding.packageType
+                ? { ...wedding, sandboxVerified: true }
+                : wedding
+        ));
+    }, [adminWeddings, dataSource, sandboxAdminToken, sandboxReceipts]);
 
     const filteredSummaries = useMemo(() => {
         const query = searchQuery.trim().toLowerCase();
@@ -372,7 +406,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                 value.toLowerCase().includes(query)
             ));
             const matchesPlan = planFilter === 'all' || wedding.packageType === planFilter;
-            const matchesPayment = paymentFilter === 'all' || wedding.paymentStatus === paymentFilter;
+            const matchesPayment = paymentFilter === 'all' || (wedding.sandboxVerified ? 'sandbox_verified' : wedding.paymentStatus) === paymentFilter;
             const matchesWebsiteStatus = websiteStatusFilter === 'all' || wedding.websiteStatus === websiteStatusFilter;
 
             return matchesSearch && matchesPlan && matchesPayment && matchesWebsiteStatus;
@@ -648,7 +682,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                     <InfoCard
                         label="Payment Requests"
                         value={String(summaries.filter((summary) => (
-                            summary.paymentStatus === 'manual_pending' || summary.paymentStatus === 'ref_pending'
+                            !summary.sandboxVerified && (summary.paymentStatus === 'manual_pending' || summary.paymentStatus === 'ref_pending')
                         )).length)}
                     />
                     <InfoCard
@@ -687,6 +721,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                             <option value="manual_pending">{paymentStatusLabels.manual_pending}</option>
                             <option value="ref_pending">{paymentStatusLabels.ref_pending}</option>
                             <option value="paid">{paymentStatusLabels.paid}</option>
+                            {sandboxAdminToken && <option value="sandbox_verified">{sandboxPaymentVerifiedLabel}</option>}
                         </select>
                     </label>
                     <label>
@@ -721,7 +756,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                         <tbody>
                             {filteredSummaries.map((wedding) => (
                                 <Fragment key={wedding.id}>
-                                    <tr className={wedding.paymentStatus === 'manual_pending' || wedding.paymentStatus === 'ref_pending' ? 'admin-payment-request-row' : undefined}>
+                                    <tr className={!wedding.sandboxVerified && (wedding.paymentStatus === 'manual_pending' || wedding.paymentStatus === 'ref_pending') ? 'admin-payment-request-row' : undefined}>
                                         <td>
                                             <strong>{wedding.displayName}</strong>
                                             <small>{wedding.pageTitle}</small>
@@ -731,7 +766,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                                             <StatusBadge tone="plan">{getPackageDisplayLabel(wedding.packageType)}</StatusBadge>
                                             <small className="admin-plan-price">{packageDetails[wedding.packageType].priceLabel}</small>
                                         </td>
-                                        <td><StatusBadge tone={wedding.paymentStatus}>{paymentStatusLabels[wedding.paymentStatus]}</StatusBadge></td>
+                                        <td><StatusBadge tone={wedding.sandboxVerified ? "paid" : wedding.paymentStatus}>{wedding.sandboxVerified ? sandboxPaymentVerifiedLabel : paymentStatusLabels[wedding.paymentStatus]}</StatusBadge></td>
                                         <td><StatusBadge tone={wedding.websiteStatus}>{wedding.websiteStatus}</StatusBadge></td>
                                         <td>{formatDate(wedding.createdAt)}</td>
                                         <td>{wedding.guestCount ?? 0} families / {wedding.invitedCount ?? 0} invited</td>
@@ -801,7 +836,9 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                                                     <div className="admin-manage-section">
                                                         <h3>Payment Controls</h3>
                                                         <div className="admin-action-grid">
-                                                            {wedding.paymentStatus !== 'paid' ? (
+                                                            {wedding.sandboxVerified ? (
+                                                                <StatusBadge tone="paid">{sandboxPaymentVerifiedLabel}</StatusBadge>
+                                                            ) : wedding.paymentStatus !== 'paid' ? (
                                                                 <button type="button" onClick={() => markPaid(wedding)}>
                                                                     {wedding.paymentStatus === 'manual_pending' || wedding.paymentStatus === 'ref_pending' ? 'Verify Payment' : 'Mark Paid'}
                                                                 </button>
@@ -809,7 +846,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                                                                 <button type="button" onClick={() => markUnpaid(wedding)}>Mark Unpaid</button>
                                                             )}
                                                         </div>
-                                                        {(wedding.paymentStatus === 'manual_pending' || wedding.paymentStatus === 'ref_pending') && (
+                                                        {!wedding.sandboxVerified && (wedding.paymentStatus === 'manual_pending' || wedding.paymentStatus === 'ref_pending') && (
                                                             <p className="admin-helper-text">Payment verification has been requested by the couple.</p>
                                                         )}
                                                     </div>
@@ -851,7 +888,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                                                             <a href="/dashboard" target="_blank" rel="noreferrer">View RSVP</a>
                                                         </div>
                                                         {wedding.websiteStatus === 'draft' && wedding.paymentStatus !== 'paid' && (
-                                                            <p className="admin-helper-text">Mark payment as paid before publishing.</p>
+                                                            <p className="admin-helper-text">{wedding.sandboxVerified ? "Publishing requires a live payment." : "Mark payment as paid before publishing."}</p>
                                                         )}
                                                     </div>
 

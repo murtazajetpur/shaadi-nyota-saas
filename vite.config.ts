@@ -10,6 +10,8 @@ export default defineConfig({
       input: [
         fileURLToPath(new URL('./index.html', import.meta.url)),
         fileURLToPath(new URL('./privacy-policy.html', import.meta.url)),
+        fileURLToPath(new URL('./terms.html', import.meta.url)),
+        fileURLToPath(new URL('./refund-policy.html', import.meta.url)),
       ],
     },
   },

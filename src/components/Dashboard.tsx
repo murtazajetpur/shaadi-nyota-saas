@@ -29,6 +29,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { createAuthenticatedDataClient } from '../lib/supabaseClient';
 import { updateWeddingPaymentStatus } from '../lib/weddingOnboarding';
+import PaddleSandboxPayment from './PaddleSandboxPayment';
+import { paddleSandboxEnabled, sandboxPaymentVerifiedLabel, usePaddleSandboxPayment } from '../lib/paddleSandbox';
 import {
     createSupabaseEvent,
     deleteSupabaseEvent,
@@ -122,7 +124,8 @@ import { getGuestPhoneIdentity, validateGuestPhone } from '../lib/guestPhone';
 
 type DashboardTab = 'overview' | 'opening-reveal' | 'our-story' | 'couple' | 'events' | 'guests' | 'open-invitations' | 'whatsapp' | 'rsvp-settings' | 'rsvp' | 'closing-gallery' | 'preview';
 type InvitationManagementView = 'individual' | 'open';
-type WebsiteActivationState = 'unpaid' | 'verification-pending' | 'publishing-pending' | 'live' | 'suspended';
+type WebsiteActivationState = 'unpaid' | 'verification-pending' | 'publishing-pending' | 'live' | 'suspended'
+    | 'sandbox-checkout' | 'sandbox-verified';
 type CsvImportMode = 'append' | 'replace';
 type GuestCsvIssueLevel = 'error' | 'warning';
 type GuestCsvIssue = {
@@ -370,6 +373,8 @@ const websiteActivationLabels: Record<WebsiteActivationState, string> = {
     'publishing-pending': 'Publishing pending',
     live: 'Live',
     suspended: 'Unavailable',
+    'sandbox-checkout': 'Sandbox checkout',
+    'sandbox-verified': sandboxPaymentVerifiedLabel,
 };
 const revealAnimationOptions = getAllOpeningRevealAnimations().map((option) => ({
     key: option.id,
@@ -1249,7 +1254,18 @@ export default function Dashboard({
     const hasDashboardRsvpAccess = isAdminMode || canViewRsvpDashboard(weddingData);
     const showPlanUpgrade = !isAdminMode && canUpgradePlan(weddingData);
     const weddingWebsiteUrl = `${window.location.origin}/${weddingData.wedding.slug}`;
-    const websiteActivationState = getWebsiteActivationState(weddingData.wedding);
+    const showPaddleSandbox = paddleSandboxEnabled && Boolean(supabaseWeddingId && session?.access_token)
+        && weddingData.wedding.status === 'draft' && weddingData.wedding.paymentStatus !== 'paid';
+    const sandboxPayment = usePaddleSandboxPayment(
+        showPaddleSandbox ? supabaseWeddingId : undefined,
+        session?.access_token,
+        weddingData.wedding.packageType,
+    );
+    const usesSandboxCheckout = showPaddleSandbox && sandboxPayment.payment?.state !== 'ineligible';
+    const sandboxVerified = usesSandboxCheckout && sandboxPayment.payment?.state === 'verified';
+    const websiteActivationState = usesSandboxCheckout
+        ? (sandboxVerified ? 'sandbox-verified' : 'sandbox-checkout')
+        : getWebsiteActivationState(weddingData.wedding);
     const isWeddingWebsiteLive = websiteActivationState === 'live';
     const paymentWhatsAppContext: PaymentWhatsAppContext = {
         email: user?.email,
@@ -4235,15 +4251,21 @@ export default function Dashboard({
                                     ? 'Guests can open the public wedding link.'
                                     : 'Your dashboard preview remains available while the public website is private.'}
                             />
-                            <InfoBlock label="Payment" value={paymentStatusLabels[weddingData.wedding.paymentStatus]} />
+                            <InfoBlock label="Payment" value={usesSandboxCheckout ? websiteActivationLabels[websiteActivationState] : paymentStatusLabels[weddingData.wedding.paymentStatus]} />
                         </div>
-                        <ManualPaymentCard
-                            packageType={weddingData.wedding.packageType}
-                            paymentStatus={weddingData.wedding.paymentStatus}
-                            whatsAppContext={paymentWhatsAppContext}
-                            onRequestVerification={handlePaymentVerificationRequest}
-                        />
-                        {showPlanUpgrade && <RsvpUpgradeCard whatsAppContext={paymentWhatsAppContext} />}
+                        {usesSandboxCheckout ? (
+                            <PaddleSandboxPayment {...sandboxPayment} />
+                        ) : (
+                            <>
+                                <ManualPaymentCard
+                                    packageType={weddingData.wedding.packageType}
+                                    paymentStatus={weddingData.wedding.paymentStatus}
+                                    whatsAppContext={paymentWhatsAppContext}
+                                    onRequestVerification={handlePaymentVerificationRequest}
+                                />
+                                {showPlanUpgrade && <RsvpUpgradeCard whatsAppContext={paymentWhatsAppContext} />}
+                            </>
+                        )}
                         <WebsiteUrlCard
                             url={weddingWebsiteUrl}
                             isLive={isWeddingWebsiteLive}
@@ -6756,7 +6778,7 @@ function WebsiteActivationIcon({
     state: WebsiteActivationState;
     size?: number;
 }) {
-    if (state === 'live') return <CheckCircle2 size={size} strokeWidth={2} aria-hidden="true" />;
+    if (state === 'live' || state === 'sandbox-verified') return <CheckCircle2 size={size} strokeWidth={2} aria-hidden="true" />;
     if (state === 'verification-pending' || state === 'publishing-pending') {
         return <Clock3 size={size} strokeWidth={2} aria-hidden="true" />;
     }
@@ -6774,7 +6796,8 @@ function WebsiteActivationBanner({
     onCopy: () => void;
     onPreview: () => void;
 }) {
-    const content: Record<WebsiteActivationState, { title: string; message: string }> = {
+    if (state === 'sandbox-checkout' || state === 'sandbox-verified') return null;
+    const content: Record<Exclude<WebsiteActivationState, 'sandbox-checkout' | 'sandbox-verified'>, { title: string; message: string }> = {
         unpaid: {
             title: 'Your website is not live yet',
             message: 'Complete payment and request verification to activate your public wedding invitation.',
@@ -6871,7 +6894,7 @@ function ManualPaymentCard({
             <div className="manual-payment-header">
                 <div>
                     <span className="manual-payment-eyebrow">Manual payment</span>
-                    <h3>{isPaid ? 'Your Plan Is Active' : 'Complete Your Payment'}</h3>
+                    <h3>{isPaid ? 'Your Plan Is Active' : isPending ? 'Payment verification pending' : 'Complete Your Payment'}</h3>
                 </div>
                 <strong>{paymentStatusLabels[paymentStatus]}</strong>
             </div>
@@ -6885,7 +6908,7 @@ function ManualPaymentCard({
                     <li key={feature}>{feature}</li>
                 ))}
             </ul>
-            {!isPaid && (
+            {!isPaid && !isPending && (
                 <div className="manual-payment-instructions">
                     <strong>Manual Payment Required</strong>
                     {paymentConfig.instructions.map((instruction) => (
