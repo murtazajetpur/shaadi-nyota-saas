@@ -8,17 +8,23 @@ type PaymentState = {
 
 type SandboxPaddle = {
     Environment: { set: (environment: 'sandbox') => void };
-    Initialize: (options: { token: string; eventCallback: (event: { name: string }) => void }) => void;
-    Checkout: { open: (options: {
-        transactionId: string;
-        settings: { allowedPaymentMethods: ['upi'] };
-    }) => void };
+    Initialize: (options: {
+        token: string;
+        checkout: { settings: { allowedPaymentMethods: ['upi'] } };
+        eventCallback: (event: { name: string }) => void;
+    }) => void;
 };
 
 const paddleEvents = new EventTarget();
 let paddleLoader: Promise<SandboxPaddle> | undefined;
 
-function loadSandboxCheckout(token: string) {
+export function onSandboxCheckoutEvent(listener: (name: string) => void) {
+    const handler = (event: Event) => listener((event as CustomEvent<string>).detail);
+    paddleEvents.addEventListener('paddle', handler);
+    return () => paddleEvents.removeEventListener('paddle', handler);
+}
+
+export function loadSandboxCheckout(token: string) {
     paddleLoader ??= new Promise<SandboxPaddle>((resolve, reject) => {
         const script = document.createElement('script');
         const fail = () => {
@@ -38,10 +44,9 @@ function loadSandboxCheckout(token: string) {
                 paddle.Environment.set('sandbox');
                 paddle.Initialize({
                     token,
+                    checkout: { settings: { allowedPaymentMethods: ['upi'] } },
                     eventCallback: ({ name }) => {
-                        if (name === 'checkout.completed' || name === 'checkout.closed') {
-                            paddleEvents.dispatchEvent(new Event('refresh'));
-                        }
+                        paddleEvents.dispatchEvent(new CustomEvent('paddle', { detail: name }));
                     },
                 });
                 resolve(paddle);
@@ -116,12 +121,7 @@ export function usePaddleSandboxPayment(weddingId?: string, token?: string, pack
         if (!scope) return;
         const controller = new AbortController();
         void refresh(controller.signal);
-        const afterCheckout = () => void refresh(controller.signal);
-        paddleEvents.addEventListener('refresh', afterCheckout);
-        return () => {
-            controller.abort();
-            paddleEvents.removeEventListener('refresh', afterCheckout);
-        };
+        return () => controller.abort();
     }, [refresh, scope]);
 
     useEffect(() => {
@@ -144,12 +144,8 @@ export function usePaddleSandboxPayment(weddingId?: string, token?: string, pack
         try {
             const next = await request('POST');
             updatePayment(next);
-            if (next.state === 'open' && next.transactionId && next.clientToken) {
-                const paddle = await loadSandboxCheckout(next.clientToken);
-                paddle.Checkout.open({
-                    transactionId: next.transactionId,
-                    settings: { allowedPaymentMethods: ['upi'] },
-                });
+            if (next.state === 'open' && next.transactionId) {
+                window.location.assign('/checkout?' + new URLSearchParams({ _ptxn: next.transactionId }));
             }
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : 'Could not open sandbox checkout.');

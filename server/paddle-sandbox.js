@@ -34,6 +34,10 @@ export function createPaddleSandboxLedger(db) {
       const { rows } = await db.query('select * from shaadi_paddle_sandbox.payments where wedding_id = $1', [weddingId]);
       return rows[0];
     },
+    async findTransaction(transactionId) {
+      const { rows } = await db.query('select * from shaadi_paddle_sandbox.payments where transaction_id = $1', [transactionId]);
+      return rows[0];
+    },
     async listVerified() {
       const { rows } = await db.query(
         'select wedding_id as "weddingId", package_type as "packageType" from shaadi_paddle_sandbox.payments where completed_at is not null',
@@ -109,6 +113,14 @@ function isCompletedPayment(payment, row) {
     && payment.payments.some((attempt) => attempt.status === 'captured' && attempt.method_details?.type === 'upi');
 }
 
+function isSandboxDraft(wedding) {
+  return wedding.status === 'draft' && ['unpaid', 'manual_pending', 'ref_pending'].includes(wedding.payment_status);
+}
+
+function canResumePayment(payment) {
+  return ['draft', 'ready', 'past_due'].includes(payment?.status);
+}
+
 function paymentView(row, transactionId) {
   if (row?.completed_at) return { state: 'verified' };
   if (transactionId) return { state: 'open', transactionId };
@@ -133,6 +145,33 @@ export function makePaddleSandboxHandler({
     const config = getConfig();
     const query = new URL(request.url).searchParams;
     const weddingId = query.get('weddingId')?.toLowerCase();
+    if (query.has('transactionId')) {
+      if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
+      const transactionId = query.get('transactionId');
+      const unavailable = () => json({ error: 'Sandbox payment link is unavailable.' }, 404);
+      if (!config || !transactionPattern.test(transactionId ?? '') || !request.headers.has('authorization')) {
+        return unavailable();
+      }
+      try {
+        const row = await getLedger(config).findTransaction(transactionId);
+        const access = row && await getAccess(request, config, row.wedding_id);
+        if (!access) return unavailable();
+        const { wedding, operatorId } = access;
+        const dashboardPath = wedding.owner_id === operatorId ? '/dashboard' : '/admin/weddings/' + row.wedding_id;
+        if (!isSandboxDraft(wedding) || wedding.package_type !== row.package_type) {
+          return json({ state: 'ineligible', dashboardPath });
+        }
+        if (row.completed_at) return json({ state: 'verified', dashboardPath });
+        const payment = await paddle(config, '/transactions/' + transactionId);
+        if (payment?.status === 'canceled') return json({ state: 'ineligible', dashboardPath });
+        if (!canResumePayment(payment)) return json({ state: 'pending', dashboardPath });
+        return json({ state: 'open', dashboardPath, clientToken: config.clientToken });
+      } catch (error) {
+        if (error instanceof PaddleRequestError && error.status === 404) return unavailable();
+        console.error('Sandbox payment link lookup failed:', error instanceof Error ? error.name : 'unknown');
+        return json({ error: 'Could not open the sandbox payment link.' }, 503);
+      }
+    }
     if (query.get('view') === 'verified') {
       if (!config) return json({ error: 'Sandbox checkout is unavailable.' }, 404);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
@@ -151,7 +190,7 @@ export function makePaddleSandboxHandler({
       const access = await getAccess(request, config, weddingId);
       if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
       const { wedding } = access;
-      if (wedding.status !== 'draft' || !['unpaid', 'manual_pending', 'ref_pending'].includes(wedding.payment_status)) {
+      if (!isSandboxDraft(wedding)) {
         return json({ state: 'ineligible' });
       }
 
@@ -176,7 +215,7 @@ export function makePaddleSandboxHandler({
           row = await ledger.find(weddingId);
         } else {
           // A Paddle transaction may be paid while its completion event is still being processed.
-          const canResume = ['draft', 'ready', 'past_due'].includes(payment?.status);
+          const canResume = canResumePayment(payment);
           return json({
             ...paymentView(row, canResume ? row.transaction_id : undefined),
             ...(canResume && request.method === 'POST' ? { clientToken: config.clientToken } : {}),

@@ -9,6 +9,7 @@ import CreateWeddingPage from './components/CreateWeddingPage';
 import Dashboard from './components/Dashboard';
 import InviteExperience from './components/InviteExperience';
 import MarketingHome from './components/MarketingHome';
+import CheckoutPage from './components/CheckoutPage';
 import MarketingEnvelopePreview from './components/MarketingEnvelopePreview';
 import WeddingDesignPreviews from './components/WeddingDesignPreviews';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -763,6 +764,10 @@ function AppRoutes() {
   const slug = firstSegment ?? defaultWeddingSlug;
   const inviteCode = isPersonalizedInvite ? pathParts[2] : undefined;
   const openInviteCode = isOpenInvitation ? pathParts[2] : undefined;
+
+  if (firstSegment === 'checkout' && pathParts.length === 1) {
+    return <CheckoutPage />;
+  }
 
   if (isMarketingHome) {
     return <MarketingHome />;

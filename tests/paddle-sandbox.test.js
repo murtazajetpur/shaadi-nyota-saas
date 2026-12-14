@@ -59,8 +59,9 @@ test('A sandbox UPI payment persists only against its own draft and retries are 
   const deps = { getConfig: () => config, getLedger: () => ledger };
   const handle = makePaddleSandboxHandler({
     ...deps,
-    getAccess: (request, _config, id) => request.headers.has('authorization')
-      ? { wedding: { id, status, payment_status: realPaymentStatus, package_type: 'rsvp' } } : null,
+    getAccess: (request, _config, id) => request.headers.get('authorization') === 'Bearer fixture'
+      ? { operatorId: 'couple', wedding: { id, owner_id: 'couple', status, payment_status: realPaymentStatus, package_type: 'rsvp' } }
+      : null,
     getAdminAccess: (request) => request.headers.get('authorization') === 'Bearer fixture-admin',
     paddle: async (_config, path, body) => {
       if (path === '/prices/' + priceId) return price;
@@ -89,6 +90,10 @@ test('A sandbox UPI payment persists only against its own draft and retries are 
     'http://localhost/api/paddle-sandbox?view=verified',
     { method, headers: { authorization: authorized ? 'Bearer fixture-admin' : 'Bearer fixture' } },
   ));
+  const openLink = (id = testTransactionId, token = 'fixture', method = 'GET') => handle(new Request(
+    'http://localhost/api/paddle-sandbox?transactionId=' + id,
+    { method, headers: token ? { authorization: 'Bearer ' + token } : {} },
+  ));
   const lookupReceipt = async (id) => (await (await adminList()).json()).receipts.find((entry) => entry.weddingId === id);
   const notify = (data, signed = true) => {
     const body = JSON.stringify({ event_type: 'transaction.completed', data });
@@ -103,6 +108,9 @@ test('A sandbox UPI payment persists only against its own draft and retries are 
     await db.end();
   });
 
+  assert.equal((await openLink()).status, 404);
+  assert.equal((await openLink('not-a-transaction')).status, 404);
+  assert.equal((await openLink(undefined, 'fixture', 'POST')).status, 405);
   assert.equal((await adminList(false)).status, 403);
   assert.equal((await adminList(true, 'POST')).status, 405);
   assert.equal((await request('POST', weddingId, false)).status, 403);
@@ -126,7 +134,16 @@ test('A sandbox UPI payment persists only against its own draft and retries are 
   assert.equal((await (await request('POST')).json()).transactionId, testTransactionId);
   assert.equal(created, 1);
 
+  assert.deepEqual(await (await openLink()).json(), {
+    state: 'open', dashboardPath: '/dashboard', clientToken: config.clientToken,
+  });
+  assert.equal((await openLink(undefined, '')).status, 404);
+  assert.equal((await openLink(undefined, 'other-account')).status, 404);
+  assert.equal((await openLink(makeTransactionId())).status, 404);
+
   transaction.status = 'completed';
+  assert.deepEqual(await (await openLink()).json(), { state: 'pending', dashboardPath: '/dashboard' });
+  assert.equal((await ledger.find(weddingId)).completed_at, null);
   assert.equal((await notify(transaction, false)).status, 403);
   assert.equal((await notify({ ...transaction, custom_data: { ...transaction.custom_data, wedding_id: secondWeddingId } })).status, 200);
   assert.equal((await notify({ ...transaction, details: { totals: { total: '999999' } } })).status, 200);
@@ -136,6 +153,7 @@ test('A sandbox UPI payment persists only against its own draft and retries are 
   assert.equal((await notify(transaction)).status, 200);
   const row = await ledger.find(weddingId);
   assert.ok(row.completed_at);
+  assert.deepEqual(await (await openLink()).json(), { state: 'verified', dashboardPath: '/dashboard' });
   assert.equal((await notify(transaction)).status, 200);
   assert.deepEqual((await ledger.find(weddingId)).completed_at, row.completed_at);
   assert.deepEqual(await lookupReceipt(weddingId), { weddingId, packageType: 'rsvp' });

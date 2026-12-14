@@ -4,9 +4,10 @@ import { useAuth } from '../context/AuthContext';
 
 interface AuthPageProps {
   mode: 'login' | 'signup';
+  onSignedIn?: () => void;
 }
 
-export default function AuthPage({ mode }: AuthPageProps) {
+export default function AuthPage({ mode, onSignedIn }: AuthPageProps) {
   const { isConfigured, signIn, signUp } = useAuth();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -43,6 +44,10 @@ export default function AuthPage({ mode }: AuthPageProps) {
 
       // DashboardRoute owns the wedding lookup and safely handles accounts
       // that have not created a wedding yet. Avoid blocking login on a second query.
+      if (!isSignup && onSignedIn) {
+        onSignedIn();
+        return;
+      }
       window.location.assign(isSignup ? '/create-wedding' : '/dashboard');
     } catch (submitError) {
       console.error('Authentication submission failed', submitError);
@@ -62,7 +67,7 @@ export default function AuthPage({ mode }: AuthPageProps) {
         <p className="auth-copy">
           {isSignup
             ? 'Set up access to your Shaadi Nyota couple dashboard.'
-            : 'Continue to your couple dashboard.'}
+            : onSignedIn ? 'Sign in to continue to your payment link.' : 'Continue to your couple dashboard.'}
         </p>
 
         {!isConfigured && (
