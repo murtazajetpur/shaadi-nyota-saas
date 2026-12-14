@@ -5,7 +5,7 @@ import pg from 'pg';
 
 import {
   createPaddleSandboxLedger, hasValidPaddleSignature, makePaddleSandboxHandler,
-  makePaddleSandboxWebhook, readPaddleSandboxConfig,
+  makePaddleSandboxWebhook, readPaddleSandboxConfig, readPaddleSandboxWebhookSecret,
 } from '../server/paddle-sandbox.js';
 
 const priceId = 'pri_01m9r71d6rbc80azrwt293nn20';
@@ -40,6 +40,35 @@ test('Webhook signatures are checked against raw bytes and a current timestamp',
   assert.equal(hasValidPaddleSignature(body, header, config.webhookSecret, now), true);
   assert.equal(hasValidPaddleSignature(Buffer.from('{"test":true}'), header, config.webhookSecret, now), false);
   assert.equal(hasValidPaddleSignature(body, header, config.webhookSecret, now + 6000), false);
+});
+
+test('Preview verifies a Paddle delivery without enabling checkout or storing a receipt', async () => {
+  const previewEnv = { VERCEL_ENV: 'preview', PADDLE_SANDBOX_WEBHOOK_SECRET: config.webhookSecret };
+  const webhook = makePaddleSandboxWebhook({
+    getWebhookSecret: () => readPaddleSandboxWebhookSecret(previewEnv),
+    getConfig: () => readPaddleSandboxConfig(previewEnv),
+    getLedger: () => { throw new Error('Receipt storage should not be used'); },
+  });
+  const deliver = (customData, signed = true) => {
+    const body = JSON.stringify({
+      event_type: 'transaction.completed',
+      data: { id: makeTransactionId(), custom_data: customData },
+    });
+    const timestamp = Math.floor(Date.now() / 1000);
+    return webhook(new Request('https://example.vercel.app/api/paddle-sandbox-webhook', {
+      method: 'POST',
+      body,
+      headers: { 'paddle-signature': signed ? 'ts=' + timestamp + ';h1=' + signature(timestamp, body) : 'invalid' },
+    }));
+  };
+
+  assert.equal(readPaddleSandboxWebhookSecret({ ...previewEnv, VERCEL_ENV: 'production' }), undefined);
+  assert.equal((await deliver({}, false)).status, 403);
+  const testDelivery = await deliver({ sample: 'Paddle simulator' });
+  assert.equal(testDelivery.status, 200);
+  assert.deepEqual(await testDelivery.json(), { received: true });
+  const appPayment = await deliver({ source: 'shaadi-nyota-preview', wedding_id: randomUUID() });
+  assert.equal(appPayment.status, 503);
 });
 
 const databaseUrl = process.env.PADDLE_SANDBOX_TEST_DATABASE_URL;

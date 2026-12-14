@@ -11,12 +11,20 @@ const currency = 'INR';
 const source = 'shaadi-nyota-preview';
 let pool;
 
+function isSandboxEnvironment(env) {
+  return ['development', 'preview'].includes(env.VERCEL_ENV);
+}
+
+export function readPaddleSandboxWebhookSecret(env) {
+  return isSandboxEnvironment(env) ? env.PADDLE_SANDBOX_WEBHOOK_SECRET : undefined;
+}
+
 export function readPaddleSandboxConfig(env) {
   const { VERCEL_ENV, PADDLE_SANDBOX_ENABLED, PADDLE_SANDBOX_API_KEY: apiKey,
     PADDLE_SANDBOX_CLIENT_TOKEN: clientToken, PADDLE_SANDBOX_PRICE_ID: priceId,
     PADDLE_SANDBOX_DATABASE_URL: databaseUrl, PADDLE_SANDBOX_WEBHOOK_SECRET: webhookSecret,
     VITE_SUPABASE_URL: supabaseUrl, VITE_SUPABASE_ANON_KEY: anonKey } = env;
-  if (!['development', 'preview'].includes(VERCEL_ENV) || PADDLE_SANDBOX_ENABLED !== 'true'
+  if (!isSandboxEnvironment(env) || PADDLE_SANDBOX_ENABLED !== 'true'
     || !apiKey?.startsWith('pdl_sdbx_') || !clientToken?.startsWith('test_') || !pricePattern.test(priceId ?? '')
     || !databaseUrl || !supabaseUrl || !anonKey || (VERCEL_ENV === 'preview' && !webhookSecret)) return null;
   return { apiKey, clientToken, priceId, databaseUrl, webhookSecret, supabaseUrl, anonKey };
@@ -271,14 +279,15 @@ export function hasValidPaddleSignature(body, header, secret, now = Date.now()) 
 
 export function makePaddleSandboxWebhook({
   getConfig = () => readPaddleSandboxConfig(process.env),
+  getWebhookSecret = () => getConfig()?.webhookSecret,
   getLedger = (config) => createPaddleSandboxLedger(paymentStore(config)),
 } = {}) {
   return async (request) => {
-    const config = getConfig();
-    if (!config?.webhookSecret) return json({ error: 'Sandbox webhook is unavailable.' }, 404);
+    const secret = getWebhookSecret();
+    if (!secret) return json({ error: 'Sandbox webhook is unavailable.' }, 404);
     if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
     const body = Buffer.from(await request.arrayBuffer());
-    if (!hasValidPaddleSignature(body, request.headers.get('paddle-signature'), config.webhookSecret)) {
+    if (!hasValidPaddleSignature(body, request.headers.get('paddle-signature'), secret)) {
       return json({ error: 'Invalid webhook signature.' }, 403);
     }
     let event;
@@ -294,6 +303,9 @@ export function makePaddleSandboxWebhook({
       || !uuidPattern.test(weddingId ?? '') || !transactionPattern.test(payment?.id ?? '')) {
       return json({ received: true });
     }
+
+    const config = getConfig();
+    if (!config) return json({ error: 'Sandbox receipt storage is unavailable.' }, 503);
     try {
       const ledger = getLedger(config);
       const row = await ledger.find(weddingId);

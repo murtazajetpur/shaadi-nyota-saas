@@ -1,3 +1,7 @@
-import { makePaddleSandboxWebhook } from '../server/paddle-sandbox.js';
+import { makePaddleSandboxWebhook, readPaddleSandboxWebhookSecret } from '../server/paddle-sandbox.js';
 
-export default { fetch: makePaddleSandboxWebhook() };
+export default {
+  fetch: makePaddleSandboxWebhook({
+    getWebhookSecret: () => readPaddleSandboxWebhookSecret(process.env),
+  }),
+};
