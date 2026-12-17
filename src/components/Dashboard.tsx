@@ -4,13 +4,15 @@ import {
     CheckCircle2,
     CircleAlert,
     Clock3,
-    Copy,
-    ChevronLeft,
-    ChevronRight,
-    ExternalLink,
-    Eye,
     LockKeyhole,
     Pencil,
+    CalendarCheck,
+    Globe2,
+    LayoutDashboard,
+    Plus,
+    RefreshCw,
+    Settings2,
+    Users,
 } from 'lucide-react';
 import InviteExperience from './InviteExperience';
 import OpeningRevealScrollPrompt from './OpeningRevealScrollPrompt';
@@ -20,12 +22,9 @@ import Section5 from './Section5';
 import WeddingMediaLibrary from './WeddingMediaLibrary';
 import OpenInvitationsPanel from './OpenInvitationsPanel';
 import './Dashboard.css';
-import DashboardWhatsAppDialog from './DashboardWhatsAppDialog';
-import DashboardWhatsAppBatchDialog, { type WhatsAppBatchGuest } from './DashboardWhatsAppBatchDialog';
-import {
-    dashboardWhatsAppLabel, isDashboardWhatsAppSent, useDashboardWhatsApp,
-    type DashboardWhatsAppGuest, type DashboardWhatsAppMessageType,
-} from '../lib/dashboardWhatsApp';
+import DashboardGuestInvitationActions from './DashboardGuestInvitationActions';
+import { isDashboardWhatsAppSent, useDashboardWhatsApp } from '../lib/dashboardWhatsApp';
+import { getGuestRsvpProgress } from '../lib/dashboardGuestInvitations';
 import { useAuth } from '../context/AuthContext';
 import { createAuthenticatedDataClient } from '../lib/supabaseClient';
 import { updateWeddingPaymentStatus } from '../lib/weddingOnboarding';
@@ -108,8 +107,6 @@ import {
     getDefaultWhatsAppPreviewTitle,
     normalizeWhatsAppInviteMessage,
     renderWhatsAppInviteMessage,
-    whatsAppInviteEmojis,
-    whatsAppInviteVariables,
 } from '../data/whatsappInviteMessages';
 import {
     deleteWeddingMedia,
@@ -120,8 +117,12 @@ import {
 } from '../lib/weddingMedia';
 import { getGuestPhoneIdentity, validateGuestPhone } from '../lib/guestPhone';
 
-type DashboardTab = 'overview' | 'opening-reveal' | 'our-story' | 'couple' | 'events' | 'guests' | 'open-invitations' | 'whatsapp' | 'rsvp-settings' | 'rsvp' | 'closing-gallery' | 'preview';
-type InvitationManagementView = 'individual' | 'open';
+type DashboardTab = 'overview' | 'opening-reveal' | 'our-story' | 'couple' | 'events' | 'guests' | 'open-invitations' | 'rsvp-settings' | 'rsvp' | 'closing-gallery' | 'link-preview' | 'preview';
+const invitationViews = [
+    { id: 'individual', title: 'Individual invitations' },
+    { id: 'open', title: 'Group invitations' },
+] as const;
+type InvitationManagementView = (typeof invitationViews)[number]['id'];
 type WebsiteActivationState = 'unpaid' | 'verification-pending' | 'publishing-pending' | 'live' | 'suspended';
 type CsvImportMode = 'append' | 'replace';
 type GuestCsvIssueLevel = 'error' | 'warning';
@@ -163,20 +164,10 @@ const getGuestIdentityKey = (guestName: string, phone: string) => (
     `${normalizeGuestMatchValue(guestName)}|${getGuestPhoneIdentity(phone)}`
 );
 type DashboardMode = 'couple' | 'admin';
-type GuestWhatsAppFilter = 'all' | 'invite-not-sent' | 'invite-sent' | 'no-reminders' | 'reminders-sent';
+type GuestWhatsAppFilter = 'all' | 'invite-not-sent' | 'invite-sent' | 'needs-reminder' | 'no-reminders' | 'reminders-sent' | 'multiple-reminders' | 'delivered' | 'read' | 'failed';
 type GuestRsvpFilter = 'all' | 'no-response' | 'pending' | 'complete' | 'attending' | 'maybe' | 'declined';
-type GuestEditableField = 'guestName' | 'phone' | 'category';
 type GuestActivityFilter = 'all' | 'never' | 'last-7-days' | 'older-than-7-days';
-type GuestReadinessFilter =
-    | 'all'
-    | 'ready'
-    | 'needs-attention'
-    | 'invalid-phone'
-    | 'no-events'
-    | 'missing-name'
-    | 'missing-category'
-    | 'save-issue'
-    | 'invalid-invitee-count';
+type GuestReadinessFilter = 'all' | 'ready' | 'needs-attention' | 'save-issue';
 type GuestSavePhase = 'pending' | 'saving' | 'saved' | 'error';
 type GuestSaveState = {
     phase: GuestSavePhase;
@@ -230,6 +221,11 @@ const getGuestDraftSignature = (guest: WeddingGuest) => JSON.stringify({
 const isGuestSaveVersionConflict = (code?: string, detail?: string) => (
     code === '40001' || detail?.toLowerCase().includes('changed in another session') === true
 );
+const orderDraftFields = (_key: string, value: unknown) => (
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
+        : value
+);
 const getWeddingContentDraftSignature = (wedding: SampleWeddingData) => JSON.stringify({
     ...wedding,
     wedding: {
@@ -239,7 +235,7 @@ const getWeddingContentDraftSignature = (wedding: SampleWeddingData) => JSON.str
         updatedAt: '',
     },
     rsvp: { ...wedding.rsvp, guests: [] },
-});
+}, orderDraftFields);
 
 const collectUnsavedValueChanges = (
     savedValue: unknown,
@@ -321,38 +317,18 @@ class DashboardPreviewErrorBoundary extends Component<{
     }
 }
 
-const dashboardTabGroups: Array<{ label: string; tabs: Array<{ id: DashboardTab; label: string }> }> = [
-    {
-        label: 'Wedding Website',
-        tabs: [{ id: 'overview', label: 'Overview' }],
-    },
-    {
-        label: 'Content',
-        tabs: [
-            { id: 'opening-reveal', label: 'Opening Reveal' },
-            { id: 'our-story', label: 'Our Story' },
-            { id: 'events', label: 'Events' },
-            { id: 'closing-gallery', label: 'Closing Gallery' },
-        ],
-    },
-    {
-        label: 'Wedding Management',
-        tabs: [
-            { id: 'guests', label: 'Invitations' },
-            { id: 'whatsapp', label: 'WhatsApp Message' },
-            { id: 'rsvp-settings', label: 'RSVP Form' },
-            { id: 'rsvp', label: 'RSVP Responses' },
-        ],
-    },
-    {
-        label: 'Review',
-        tabs: [{ id: 'preview', label: 'Preview' }],
-    },
+const dashboardTabGroups: Array<{ label: string; shortLabel?: string; icon: typeof LayoutDashboard; tabs: Array<{ id: DashboardTab; label: string }> }> = [
+    { label: 'Overview', icon: LayoutDashboard, tabs: [{ id: 'overview', label: 'Overview' }] },
+    { label: 'Website', icon: Globe2, tabs: [
+        { id: 'opening-reveal', label: 'Opening' },
+        { id: 'our-story', label: 'Our Story' },
+        { id: 'events', label: 'Events' },
+        { id: 'closing-gallery', label: 'Closing Gallery' },
+        { id: 'link-preview', label: 'Link preview' },
+    ] },
+    { label: 'Guests & Invitations', shortLabel: 'Guests', icon: Users, tabs: [{ id: 'guests', label: 'Guests & Invitations' }] },
+    { label: 'RSVPs', icon: CalendarCheck, tabs: [{ id: 'rsvp', label: 'Responses' }, { id: 'rsvp-settings', label: 'Form settings' }] },
 ];
-
-const dashboardTabs = dashboardTabGroups.flatMap((group) => (
-    group.tabs.map((tab) => ({ ...tab, groupLabel: group.label }))
-));
 
 const getWebsiteActivationState = (wedding: SampleWeddingData['wedding']): WebsiteActivationState => {
     if (wedding.status === 'suspended') return 'suspended';
@@ -370,6 +346,13 @@ const websiteActivationLabels: Record<WebsiteActivationState, string> = {
     'publishing-pending': 'Publishing pending',
     live: 'Live',
     suspended: 'Unavailable',
+};
+const websiteActivationDescriptions: Record<WebsiteActivationState, string> = {
+    unpaid: 'Edit and preview your invitation before payment.',
+    'verification-pending': 'Your payment is being checked.',
+    'publishing-pending': 'Payment is verified. Your site is awaiting publication.',
+    live: 'Your wedding website is ready to share.',
+    suspended: 'Contact support to restore your website.',
 };
 const revealAnimationOptions = getAllOpeningRevealAnimations().map((option) => ({
     key: option.id,
@@ -421,9 +404,7 @@ const musicOptions = Array.from(
     label: option.label,
 }));
 const musicOptionLabels = Object.fromEntries(musicOptions.map((option) => [option.value, option.label]));
-const whatsAppPreviewFallbackImageSrc = '/assets/brand/shaadi-nyota-logo.png';
 const closingGalleryMaxImages = 3;
-const saveAllChangesLabel = 'Save All Changes';
 const discardUnsavedChangesLabel = 'Discard Unsaved Changes';
 const rsvpStatusLabels: Record<string, string> = {
     yes: 'Yes',
@@ -545,6 +526,10 @@ const getGuestEventInvitedCount = (guest: WeddingGuest, eventId: string) => (
     normalizeInvitedCount(guest.invitedEventCounts?.[eventId] ?? guest.invitedCount)
 );
 
+const getConfirmedRsvpCount = (attendingCount: unknown, invitedCount: number) => (
+    Math.min(normalizeInvitedCount(attendingCount ?? invitedCount), invitedCount)
+);
+
 const getGuestRsvpStatusLabel = (
     status: string,
     attendingCount: unknown,
@@ -555,10 +540,7 @@ const getGuestRsvpStatusLabel = (
     }
 
     const normalizedInvitedCount = normalizeInvitedCount(invitedCount);
-    const normalizedAttendingCount = Math.min(
-        normalizeInvitedCount(attendingCount ?? normalizedInvitedCount),
-        normalizedInvitedCount,
-    );
+    const normalizedAttendingCount = getConfirmedRsvpCount(attendingCount, normalizedInvitedCount);
 
     return normalizedAttendingCount === normalizedInvitedCount
         ? `Yes (${normalizedAttendingCount})`
@@ -582,33 +564,8 @@ const getGuestReadinessChecks = (guest: WeddingGuest) => {
         invalidPhone: Boolean(phoneValidation.error),
         phoneError: phoneValidation.error,
         noEvents: guest.invitedEventIds.length === 0,
-        missingCategory: !guest.category.trim(),
         invalidInviteeCount,
     };
-};
-
-const getGuestPhoneDraftWarning = (phoneError: string) => (
-    phoneError
-        ? `${phoneError} This does not block saving the guest as a draft, but WhatsApp and send-status actions stay disabled until the number is corrected.`
-        : ''
-);
-
-const buildWhatsAppUrl = (phone: string, message: string) => {
-    const normalizedPhone = validateGuestPhone(phone).whatsappDigits;
-    if (!normalizedPhone) return '';
-
-    // WhatsApp Desktop can corrupt emoji text while handling wa.me deep links.
-    // Keep the native wa.me flow on phones, and use WhatsApp Web directly on desktop.
-    const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(window.navigator.userAgent);
-    const whatsAppUrl = isMobileDevice
-        ? new URL(`https://wa.me/${normalizedPhone}`)
-        : new URL('https://web.whatsapp.com/send');
-
-    if (!isMobileDevice) {
-        whatsAppUrl.searchParams.set('phone', normalizedPhone);
-    }
-    whatsAppUrl.searchParams.set('text', message);
-    return whatsAppUrl.toString();
 };
 
 const normalizeCsvHeader = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -792,9 +749,9 @@ const createDashboardDraftStorageKey = (mode: DashboardMode, weddingId?: string,
     `${dashboardDraftStoragePrefix}:${mode}:${weddingId || slug || 'fallback'}`
 );
 
-const dashboardTabIds = new Set<DashboardTab>(
-    dashboardTabGroups.flatMap((group) => group.tabs.map((tab) => tab.id))
-);
+const dashboardTabIds = new Set<DashboardTab>([
+    ...dashboardTabGroups.flatMap((group) => group.tabs.map((tab) => tab.id)), 'preview',
+]);
 
 const createDashboardActiveTabStorageKey = (draftStorageKey: string) => `${draftStorageKey}:active-tab`;
 const createDashboardInvitationViewStorageKey = (draftStorageKey: string) => `${draftStorageKey}:invitation-view`;
@@ -803,9 +760,9 @@ const createEventVisualPickerStorageKey = (draftStorageKey: string) => `${draftS
 
 const readDashboardActiveTab = (storageKey: string): DashboardTab => {
     try {
-        const storedTab = window.sessionStorage.getItem(storageKey) as DashboardTab | null;
-        if (storedTab === 'open-invitations') return 'guests';
-        return storedTab && dashboardTabIds.has(storedTab) ? storedTab : 'overview';
+        const storedTab = window.sessionStorage.getItem(storageKey);
+        if (storedTab === 'open-invitations' || storedTab === 'whatsapp') return 'guests';
+        return storedTab && dashboardTabIds.has(storedTab as DashboardTab) ? storedTab as DashboardTab : 'overview';
     } catch {
         return 'overview';
     }
@@ -817,7 +774,8 @@ const readDashboardInvitationView = (
 ): InvitationManagementView => {
     try {
         if (window.sessionStorage.getItem(activeTabStorageKey) === 'open-invitations') return 'open';
-        return window.sessionStorage.getItem(storageKey) === 'open' ? 'open' : 'individual';
+        const storedView = window.sessionStorage.getItem(storageKey);
+        return invitationViews.find((view) => view.id === storedView)?.id ?? 'individual';
     } catch {
         return 'individual';
     }
@@ -842,6 +800,8 @@ const writeDashboardActiveTab = (storageKey: string, tab: DashboardTab) => {
 type DashboardDraftSnapshot = {
     savedAt: string;
     wedding: SampleWeddingData;
+    savedWebsite?: string;
+    dirtyGuestIds?: string[];
 };
 
 const dashboardDraftMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
@@ -857,9 +817,10 @@ const readDashboardDraft = (storageKey: string) => {
                 window.localStorage.removeItem(storageKey);
                 return null;
             }
-            return normalizeWedding(parsed.wedding);
+            if (parsed.savedWebsite) JSON.parse(parsed.savedWebsite);
+            return { ...parsed, wedding: normalizeWedding(parsed.wedding) };
         }
-        return normalizeWedding(parsed as SampleWeddingData);
+        return { wedding: normalizeWedding(parsed as SampleWeddingData) };
     } catch {
         window.localStorage.removeItem(storageKey);
         return null;
@@ -951,11 +912,27 @@ const rebaseWeddingDraftOnAuthoritativeState = (
     };
 };
 
-const applyAuthoritativePlanState = (
-    draft: SampleWeddingData,
-    source?: SampleWeddingData
+const restoreDashboardDraft = (
+    snapshot: { wedding: SampleWeddingData; savedWebsite?: string; dirtyGuestIds?: string[] },
+    initialWedding?: SampleWeddingData
 ) => {
-    if (!source) return draft;
+    const draft = snapshot.wedding;
+    if (!initialWedding) return draft;
+    const source = normalizeWedding(initialWedding);
+    const sourceById = new Map(source.rsvp.guests.map((guest) => [guest.id, guest]));
+    const sourceByInviteCode = new Map(source.rsvp.guests.map((guest) => [guest.inviteCode, guest]));
+    const storedDirtyIds = snapshot.dirtyGuestIds ? new Set(snapshot.dirtyGuestIds) : null;
+    const dirtyIds = new Set(draft.rsvp.guests.filter((guest) => {
+        if (storedDirtyIds && !storedDirtyIds.has(guest.id)) return false;
+        const persistedGuest = sourceById.get(guest.id);
+        if (!persistedGuest && isPersistedGuestMessageId(guest.id)) return false;
+        const savedGuest = persistedGuest ?? sourceByInviteCode.get(guest.inviteCode);
+        return !savedGuest || getGuestDraftSignature(guest) !== getGuestDraftSignature(savedGuest);
+    }).map((guest) => guest.id));
+
+    if (snapshot.savedWebsite) {
+        return rebaseWeddingDraftOnAuthoritativeState(draft, source, snapshot.savedWebsite, dirtyIds);
+    }
 
     return {
         ...draft,
@@ -970,7 +947,7 @@ const applyAuthoritativePlanState = (
         },
         rsvp: {
             ...draft.rsvp,
-            guests: mergeAuthoritativeGuests(draft.rsvp.guests, source.rsvp.guests),
+            guests: mergeAuthoritativeGuests(draft.rsvp.guests, source.rsvp.guests, dirtyIds),
         },
     };
 };
@@ -1025,10 +1002,12 @@ const removeWeddingMediaReferences = (wedding: SampleWeddingData, imageSrc: stri
     },
 });
 
-const writeDashboardDraft = (storageKey: string, wedding: SampleWeddingData) => {
+const writeDashboardDraft = (storageKey: string, wedding: SampleWeddingData, savedWebsite: string, dirtyGuestIds: ReadonlySet<string>) => {
     const draft: DashboardDraftSnapshot = {
         savedAt: new Date().toISOString(),
         wedding,
+        savedWebsite,
+        dirtyGuestIds: [...dirtyGuestIds],
     };
     window.localStorage.setItem(storageKey, JSON.stringify(draft));
 };
@@ -1069,14 +1048,12 @@ export default function Dashboard({
     initialWedding,
     supabaseWeddingId,
     title = 'Couple Dashboard',
-    eyebrow = 'Shaadi Nyota',
     mode = 'couple',
 }: {
     authNotice?: string;
     initialWedding?: SampleWeddingData;
     supabaseWeddingId?: string;
     title?: string;
-    eyebrow?: string;
     mode?: DashboardMode;
 }) {
     const { user, session, isConfigured, signOut } = useAuth();
@@ -1093,9 +1070,12 @@ export default function Dashboard({
     const eventVisualPickerStorageKey = createEventVisualPickerStorageKey(dashboardDraftStorageKey);
     const storedDashboardDraft = supabaseWeddingId ? readDashboardDraft(dashboardDraftStorageKey) : null;
     const restoredDashboardDraft = storedDashboardDraft
-        ? applyAuthoritativePlanState(storedDashboardDraft, initialWedding)
+        ? restoreDashboardDraft(storedDashboardDraft, initialWedding)
         : null;
-    const [activeTab, setActiveTab] = useState<DashboardTab>(() => readDashboardActiveTab(dashboardActiveTabStorageKey));
+    const [activeTab, setActiveTab] = useState<DashboardTab>(() => {
+        const requested = new URLSearchParams(window.location.search).get('section');
+        return requested === 'rsvp' || requested === 'guests' ? requested : readDashboardActiveTab(dashboardActiveTabStorageKey);
+    });
     const [invitationManagementView, setInvitationManagementView] = useState<InvitationManagementView>(() => (
         readDashboardInvitationView(dashboardInvitationViewStorageKey, dashboardActiveTabStorageKey)
     ));
@@ -1124,11 +1104,12 @@ export default function Dashboard({
     const [guestCategoryFilter, setGuestCategoryFilter] = useState('all');
     const [guestWhatsAppFilter, setGuestWhatsAppFilter] = useState<GuestWhatsAppFilter>('all');
     const [guestRsvpFilter, setGuestRsvpFilter] = useState<GuestRsvpFilter>('all');
+    const [pendingRsvpEventId, setPendingRsvpEventId] = useState('');
     const [guestActivityFilter, setGuestActivityFilter] = useState<GuestActivityFilter>('all');
     const [guestReadinessFilter, setGuestReadinessFilter] = useState<GuestReadinessFilter>('all');
-    const [areGuestFiltersOpen, setAreGuestFiltersOpen] = useState(false);
     const [guestPage, setGuestPage] = useState(1);
     const [guestPageSize, setGuestPageSize] = useState<(typeof guestPageSizeOptions)[number]>(25);
+    const [isGuestImportOpen, setIsGuestImportOpen] = useState(false);
     const [guestImportMode, setGuestImportMode] = useState<CsvImportMode>('append');
     const [selectedGuestCsvFile, setSelectedGuestCsvFile] = useState<File | null>(null);
     const [guestCsvAnalysis, setGuestCsvAnalysis] = useState<GuestCsvAnalysis | null>(null);
@@ -1140,27 +1121,28 @@ export default function Dashboard({
     const [closingImagePickerTarget, setClosingImagePickerTarget] = useState<number | 'add' | null>(null);
     const [isClosingImageUploading, setIsClosingImageUploading] = useState(false);
     const [expandedGuestId, setExpandedGuestId] = useState<string | null>(null);
-    const [editingGuestField, setEditingGuestField] = useState<{ guestId: string; field: GuestEditableField } | null>(null);
+    const [editingGuestField, setEditingGuestField] = useState<{ guestId: string } | null>(null);
     const [selectedGuestIds, setSelectedGuestIds] = useState<string[]>([]);
     const [rsvpResponses, setRsvpResponses] = useState<StoredRsvpResponse[]>(loadStoredRsvpResponses);
-    const [isRsvpLoading, setIsRsvpLoading] = useState(false);
+    const [isRsvpLoading, setIsRsvpLoading] = useState(Boolean(supabaseWeddingId));
+    const [rsvpLoadFailed, setRsvpLoadFailed] = useState(false);
+    const [rsvpLoadAttempt, setRsvpLoadAttempt] = useState(0);
+    const [categoryReportEventId, setCategoryReportEventId] = useState('');
     const [guestMessageHistory, setGuestMessageHistory] = useState<GuestMessageHistoryEntry[]>([]);
-    const [dashboardWhatsAppBatch, setDashboardWhatsAppBatch] = useState<{ guests: WhatsAppBatchGuest[]; messageType: DashboardWhatsAppMessageType } | null>(null);
-    const [dashboardWhatsAppGuest, setDashboardWhatsAppGuest] = useState<(DashboardWhatsAppGuest & { messageType: DashboardWhatsAppMessageType }) | null>(null);
+    const recordingGuestMessages = useRef(new Set<string>());
     const [isGuestMessageHistoryLoading, setIsGuestMessageHistoryLoading] = useState(false);
-    const [whatsAppMessageMode, setWhatsAppMessageMode] = useState<GuestMessageType>('invitation');
-    const [isWhatsAppPreviewImagePickerOpen, setIsWhatsAppPreviewImagePickerOpen] = useState(false);
-    const [isWhatsAppPreviewImageUploading, setIsWhatsAppPreviewImageUploading] = useState(false);
+    const [guestMessageHistoryError, setGuestMessageHistoryError] = useState('');
+    const [guestMessageHistoryVersion, setGuestMessageHistoryVersion] = useState(0);
     const [weddingMedia, setWeddingMedia] = useState<WeddingMediaAsset[]>([]);
     const [pendingWeddingMediaDeletions, setPendingWeddingMediaDeletions] = useState<WeddingMediaAsset[]>([]);
     const [isWeddingMediaLoading, setIsWeddingMediaLoading] = useState(false);
     const [weddingMediaSetupRequired, setWeddingMediaSetupRequired] = useState(false);
     const [mediaUploadingSection, setMediaUploadingSection] = useState<WeddingMediaSection | ''>('');
-    const [guestMessageHistorySavingKey, setGuestMessageHistorySavingKey] = useState('');
     const [guestSaveStateById, setGuestSaveStateById] = useState<Record<string, GuestSaveState>>(() => (
         Object.fromEntries(restoredDirtyGuestIds.map((guestId) => [guestId, { phase: 'pending' as const }]))
     ));
     const [isSavingDashboard, setIsSavingDashboard] = useState(false);
+    const [isDeletingGuests, setIsDeletingGuests] = useState(false);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(restoredHasUnsavedChanges);
     const [saveStatus, setSaveStatus] = useState('');
     const [saveError, setSaveError] = useState('');
@@ -1176,6 +1158,7 @@ export default function Dashboard({
     const guestAutosaveAliasesRef = useRef(new Map<string, string>());
     const guestAutosaveInFlightRef = useRef(new Map<string, Promise<boolean>>());
     const guestSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+    const pendingGuestDeletionIds = useRef(new Set<string>());
     const guestAutosaveErrorsRef = useRef(new Map<string, string>());
     const dashboardDraftWriteTimerRef = useRef<number | null>(null);
     const dirtyGuestIdsRef = useRef(new Set(restoredDirtyGuestIds));
@@ -1195,32 +1178,8 @@ export default function Dashboard({
     const activeDraftStorageKeyRef = useRef(dashboardDraftStorageKey);
     const activeTabStorageKeyRef = useRef(dashboardActiveTabStorageKey);
     const invitationViewStorageKeyRef = useRef(dashboardInvitationViewStorageKey);
-    const whatsappMessageTextareaRef = useRef<HTMLTextAreaElement | null>(null);
     const isAdminMode = mode === 'admin';
     const visibleStoryImageOptions = storyImageOptions.filter((option) => isAdminMode || option.visibility !== 'admin');
-    const whatsAppPreviewImageOptions = Array.from(new Map([
-        ...revealedImageOptions.map((option) => ({
-            key: `whatsapp-reveal-${option.key}`,
-            label: option.label,
-            imageSrc: option.imageSrc,
-            thumbnailSrc: option.thumbnailSrc,
-            sectionLabel: 'Opening Reveal',
-        })),
-        ...visibleStoryImageOptions.map((option) => ({
-            key: `whatsapp-story-${option.key}`,
-            label: option.label,
-            imageSrc: option.imageSrc,
-            thumbnailSrc: option.thumbnailSrc,
-            sectionLabel: 'Our Story',
-        })),
-        ...closingImagePresets.map((option) => ({
-            key: `whatsapp-closing-${option.key}`,
-            label: option.label,
-            imageSrc: option.imageSrc,
-            thumbnailSrc: option.thumbnailSrc,
-            sectionLabel: 'Closing Gallery',
-        })),
-    ].filter((option) => Boolean(option.imageSrc)).map((option) => [option.imageSrc, option])).values());
     const usedWeddingMediaSources = useMemo(() => new Set([
         weddingData.hero.revealImageSrc,
         weddingData.couple.backgroundImageSrc,
@@ -1280,10 +1239,6 @@ export default function Dashboard({
     useEffect(() => {
         guestSaveStateByIdRef.current = guestSaveStateById;
     }, [guestSaveStateById]);
-
-    useEffect(() => {
-        hasUnsavedChangesRef.current = hasUnsavedChanges;
-    }, [hasUnsavedChanges]);
 
     useEffect(() => {
         const debugWindow = window as ShaadiNyotaDebugWindow;
@@ -1529,6 +1484,7 @@ export default function Dashboard({
     }, [supabaseWeddingId]);
 
     useEffect(() => {
+        let cancelled = false;
         if ((activeTab === 'guests' || activeTab === 'rsvp') && hasDashboardRsvpAccess) {
             if (supabaseWeddingId) {
                 setIsRsvpLoading(true);
@@ -1537,19 +1493,21 @@ export default function Dashboard({
                     weddingData.wedding.slug,
                     weddingData.rsvp.guests
                 ).then((result) => {
+                    if (cancelled) return;
                     setIsRsvpLoading(false);
+                    setRsvpLoadFailed(Boolean(result.error));
                     if (!result.error) {
                         setRsvpResponses(result.responses);
                     } else {
                         console.warn('Could not load RSVP responses', result.error);
-                        setSaveError('Could not load RSVP responses.');
                     }
                 });
             } else {
                 setRsvpResponses(loadStoredRsvpResponses());
             }
         }
-    }, [activeTab, hasDashboardRsvpAccess, supabaseWeddingId, weddingData.wedding.slug, weddingData.rsvp.guests]);
+        return () => { cancelled = true; };
+    }, [activeTab, hasDashboardRsvpAccess, rsvpLoadAttempt, supabaseWeddingId, weddingData.wedding.slug, weddingData.rsvp.guests]);
 
 
     useEffect(() => {
@@ -1559,12 +1517,14 @@ export default function Dashboard({
         const cachedHistory = loadStoredGuestMessageHistory(guestMessageHistoryStorageScope);
         setGuestMessageHistory(cachedHistory);
         setIsGuestMessageHistoryLoading(Boolean(supabaseWeddingId));
+        setGuestMessageHistoryError('');
 
         if (supabaseWeddingId) {
             loadGuestMessageHistory(supabaseWeddingId).then((result) => {
                 if (cancelled) return;
                 setIsGuestMessageHistoryLoading(false);
                 if (result.error) {
+                    setGuestMessageHistoryError('Could not update manually recorded invitations. Try refreshing.');
                     setSaveError(result.error);
                     setSaveErrorDetail(result.detail);
                     return;
@@ -1577,7 +1537,7 @@ export default function Dashboard({
         return () => {
             cancelled = true;
         };
-    }, [activeTab, guestMessageHistoryStorageScope, hasDashboardGuestAccess, supabaseWeddingId]);
+    }, [activeTab, guestMessageHistoryStorageScope, guestMessageHistoryVersion, hasDashboardGuestAccess, supabaseWeddingId]);
     useEffect(() => {
         setSelectedGuestIds((current) => current.filter((id) => (
             weddingData.rsvp.guests.some((guest) => guest.id === id)
@@ -1591,7 +1551,7 @@ export default function Dashboard({
             if (!draftScopeChanged && hasUnsavedChangesRef.current) return;
             const restoredDraft = supabaseWeddingId ? readDashboardDraft(dashboardDraftStorageKey) : null;
             if (restoredDraft) {
-                const nextDraft = applyAuthoritativePlanState(restoredDraft, initialWedding);
+                const nextDraft = restoreDashboardDraft(restoredDraft, initialWedding);
                 const baselineWedding = normalizeWedding(initialWedding);
                 savedWeddingContentSignatureRef.current = getWeddingContentDraftSignature(baselineWedding);
                 const baselineGuests = baselineWedding.rsvp.guests;
@@ -1691,12 +1651,8 @@ export default function Dashboard({
     const guestSummary = useMemo(() => ({
         totalGuests: weddingData.rsvp.guests.length,
         totalPeople: weddingData.rsvp.guests.reduce((total, guest) => total + normalizeInvitedCount(guest.invitedCount), 0),
-        totalInvitedCount: weddingData.rsvp.guests.reduce((total, guest) => (
-            total + guest.invitedEventIds.reduce((eventTotal, eventId) => eventTotal + getGuestEventInvitedCount(guest, eventId), 0)
-        ), 0),
-        noEventGuests: weddingData.rsvp.guests.filter((guest) => guest.invitedEventIds.length === 0).length,
-        missingPhoneGuests: weddingData.rsvp.guests.filter((guest) => !guest.phone.trim()).length,
     }), [weddingData.rsvp.guests]);
+    const categoryReportEvent = weddingData.events.find(({ id }) => id === categoryReportEventId);
     const rsvpAnalytics = useMemo(() => {
         const relevantResponses = rsvpResponses.filter((response) => response.weddingSlug === weddingData.wedding.slug);
         const responseByGuestEvent = new Map(relevantResponses.map((response) => [
@@ -1715,7 +1671,7 @@ export default function Dashboard({
             const normalizedStatus = status === 'yes' || status === 'no' || status === 'maybe' ? status : 'pending';
             const invitedCount = getGuestEventInvitedCount(guest, eventId);
             if (normalizedStatus === 'yes') {
-                const attendingCount = Math.max(0, Math.min(normalizeInvitedCount(response?.attendingCount ?? invitedCount), invitedCount));
+                const attendingCount = getConfirmedRsvpCount(response?.attendingCount, invitedCount);
                 counts.people.yes += attendingCount;
                 counts.people.no += Math.max(0, invitedCount - attendingCount);
             } else {
@@ -1723,16 +1679,15 @@ export default function Dashboard({
             }
             counts.families[normalizedStatus] += 1;
         };
-        const countStatusesForGuests = (guests: WeddingGuest[]) => {
+        const countStatusesForGuests = (guests: WeddingGuest[], selectedEvent?: string) => {
             const counts = createCounts();
             guests.forEach((guest) => {
                 guest.invitedEventIds.forEach((eventId) => {
-                    addStatus(counts, guest, eventId);
+                    if (!selectedEvent || eventId === selectedEvent) addStatus(counts, guest, eventId);
                 });
             });
             return counts;
         };
-        const totals = countStatusesForGuests(weddingData.rsvp.guests);
         const eventSummaries = weddingData.events.map((event) => {
             const invitedGuests = weddingData.rsvp.guests.filter((guest) => guest.invitedEventIds.includes(event.id));
             const counts = createCounts();
@@ -1752,7 +1707,7 @@ export default function Dashboard({
                 if (response?.status !== 'yes') return;
                 const mealPreference = response.mealPreference || guest.mealPreference || '';
                 const invitedCount = getGuestEventInvitedCount(guest, event.id);
-                const count = Math.max(0, Math.min(normalizeInvitedCount(response.attendingCount ?? invitedCount), invitedCount));
+                const count = getConfirmedRsvpCount(response.attendingCount, invitedCount);
                 if (mealPreference === 'veg') mealCounts.veg += count;
                 else if (mealPreference === 'nonVeg') mealCounts.nonVeg += count;
                 else if (mealPreference === 'jain') mealCounts.jain += count;
@@ -1763,21 +1718,12 @@ export default function Dashboard({
                 mealCounts,
             };
         });
-        const guestMealPreferences = weddingData.rsvp.guests.map((guest) => (
-            guest.mealPreference ?? relevantResponses.find((response) => response.guestId === guest.id && response.mealPreference)?.mealPreference ?? ''
-        ));
-        const mealSummary = {
-            veg: guestMealPreferences.filter((meal) => meal === 'veg').length,
-            nonVeg: guestMealPreferences.filter((meal) => meal === 'nonVeg').length,
-            jain: guestMealPreferences.filter((meal) => meal === 'jain').length,
-            none: guestMealPreferences.filter((meal) => !meal).length,
-        };
         const guestSummaries = weddingData.rsvp.guests.map((guest) => {
             const counts = countStatusesForGuests([guest]);
-            const mealPreference = guest.mealPreference ?? relevantResponses.find((response) => response.guestId === guest.id && response.mealPreference)?.mealPreference ?? '';
-            const lastUpdated = relevantResponses
-                .filter((response) => response.guestId === guest.id)
-                .map((response) => response.updatedAt)
+            const guestResponses = guest.invitedEventIds.map((eventId) => getResponse(guest, eventId));
+            const mealPreference = guest.mealPreference ?? guestResponses.find((response) => response?.mealPreference)?.mealPreference ?? '';
+            const lastUpdated = guestResponses
+                .flatMap((response) => response?.updatedAt ? [response.updatedAt] : [])
                 .sort()
                 .at(-1) ?? '';
             const eventStatuses = guest.invitedEventIds.map((eventId) => {
@@ -1801,28 +1747,38 @@ export default function Dashboard({
             const compactSummary = `Yes ${counts.families.yes} | No ${counts.families.no} | Maybe ${counts.families.maybe} | Pending ${counts.families.pending}`;
             return { guest, counts, mealPreference, lastUpdated, eventStatuses, statusSummary, compactSummary };
         });
-        const categorySummaries = Array.from(new Set(weddingData.rsvp.guests.map((guest) => guest.category || 'Uncategorized'))).map((category) => {
-            const guests = weddingData.rsvp.guests.filter((guest) => (guest.category || 'Uncategorized') === category);
-            return {
-                category,
-                guestCount: guests.length,
-                invitedCount: guests.reduce((total, guest) => (
-                    total + guest.invitedEventIds.reduce((eventTotal, eventId) => eventTotal + getGuestEventInvitedCount(guest, eventId), 0)
-                ), 0),
-                counts: countStatusesForGuests(guests),
-            };
+        const replyProgress = { complete: 0, partial: 0, noReply: 0 };
+        for (const { eventStatuses } of guestSummaries) {
+            if (eventStatuses.length === 0) continue;
+            const replyCount = eventStatuses.filter(({ status }) => status !== 'pending').length;
+            if (replyCount === eventStatuses.length) replyProgress.complete += 1;
+            else if (replyCount > 0) replyProgress.partial += 1;
+            else replyProgress.noReply += 1;
+        }
+        const guestsByCategory = new Map<string, WeddingGuest[]>();
+        for (const guest of weddingData.rsvp.guests) {
+            if (categoryReportEvent && !guest.invitedEventIds.includes(categoryReportEvent.id)) continue;
+            const category = guest.category.trim() || 'Uncategorized';
+            const categoryGuests = guestsByCategory.get(category);
+            if (categoryGuests) categoryGuests.push(guest);
+            else guestsByCategory.set(category, [guest]);
+        }
+        const categorySummaries = Array.from(guestsByCategory, ([category, guests]) => {
+            const counts = countStatusesForGuests(guests, categoryReportEvent?.id);
+            const { yes, maybe, no, pending } = counts.people;
+            return { category, invitedCount: yes + maybe + no + pending, counts };
         });
 
         return {
-            totals,
             eventSummaries,
             eventMealSummaries,
-            mealSummary,
             guestSummaries,
             categorySummaries,
+            replyProgress,
+            responseByGuestEvent,
             guestSummaryById: new Map(guestSummaries.map((summary) => [summary.guest.id, summary])),
         };
-    }, [rsvpResponses, weddingData]);
+    }, [categoryReportEvent, rsvpResponses, weddingData]);
     const guestMessageHistoryByGuestId = useMemo(() => {
         const lookup = new Map<string, GuestMessageHistoryEntry[]>();
         [...guestMessageHistory]
@@ -1850,12 +1806,14 @@ export default function Dashboard({
             .filter(({ guest }) => {
                 const rsvpSummary = rsvpAnalytics.guestSummaryById.get(guest.id);
                 const messageHistory = guestMessageHistoryByGuestId.get(guest.id) ?? [];
+                const inviteDelivery = dashboardInviteStatuses.get(guest.id)?.state;
+                const reminderDelivery = dashboardReminderStatuses.get(guest.id)?.state;
                 const hasInvitation = messageHistory.some((entry) => entry.messageType === 'invitation')
-                    || isDashboardWhatsAppSent(dashboardInviteStatuses.get(guest.id)?.state);
-                const hasReminder = messageHistory.some((entry) => entry.messageType === 'reminder')
-                    || isDashboardWhatsAppSent(dashboardReminderStatuses.get(guest.id)?.state);
+                    || isDashboardWhatsAppSent(inviteDelivery);
+                const remindersSent = messageHistory.filter((entry) => entry.messageType === 'reminder').length
+                    + Number(isDashboardWhatsAppSent(reminderDelivery));
                 const statuses = rsvpSummary?.eventStatuses.map((item) => item.status) ?? [];
-                const hasResponse = Boolean(rsvpSummary?.lastUpdated);
+                const hasResponse = statuses.some((status) => status !== 'pending');
                 const hasPendingResponse = statuses.some((status) => status === 'pending');
                 const lastUpdatedTime = rsvpSummary?.lastUpdated ? Date.parse(rsvpSummary.lastUpdated) : Number.NaN;
                 const hasValidLastUpdated = Number.isFinite(lastUpdatedTime);
@@ -1887,10 +1845,14 @@ export default function Dashboard({
                 const matchesWhatsApp = guestWhatsAppFilter === 'all'
                     || (guestWhatsAppFilter === 'invite-not-sent' && !hasInvitation)
                     || (guestWhatsAppFilter === 'invite-sent' && hasInvitation)
-                    || (guestWhatsAppFilter === 'no-reminders' && !hasReminder)
-                    || (guestWhatsAppFilter === 'reminders-sent' && hasReminder);
+                    || (guestWhatsAppFilter === 'needs-reminder' && hasInvitation && hasPendingResponse && !isRsvpLoading && !rsvpLoadFailed)
+                    || (guestWhatsAppFilter === 'no-reminders' && hasInvitation && remindersSent === 0)
+                    || (guestWhatsAppFilter === 'reminders-sent' && remindersSent > 0)
+                    || (guestWhatsAppFilter === 'multiple-reminders' && remindersSent > 1)
+                    || guestWhatsAppFilter === inviteDelivery
+                    || guestWhatsAppFilter === reminderDelivery;
                 const matchesRsvp = guestRsvpFilter === 'all'
-                    || (guestRsvpFilter === 'no-response' && !hasResponse)
+                    || (guestRsvpFilter === 'no-response' && statuses.length > 0 && !hasResponse)
                     || (guestRsvpFilter === 'pending' && hasPendingResponse)
                     || (guestRsvpFilter === 'complete' && statuses.length > 0 && !hasPendingResponse)
                     || (guestRsvpFilter === 'attending' && statuses.some((status) => status === 'yes'))
@@ -1903,17 +1865,13 @@ export default function Dashboard({
                 const matchesReadiness = guestReadinessFilter === 'all'
                     || (guestReadinessFilter === 'ready' && !needsAttention)
                     || (guestReadinessFilter === 'needs-attention' && needsAttention)
-                    || (guestReadinessFilter === 'invalid-phone' && readinessChecks.invalidPhone)
-                    || (guestReadinessFilter === 'no-events' && readinessChecks.noEvents)
-                    || (guestReadinessFilter === 'missing-name' && readinessChecks.missingName)
-                    || (guestReadinessFilter === 'missing-category' && readinessChecks.missingCategory)
-                    || (guestReadinessFilter === 'save-issue' && hasSaveIssue)
-                    || (guestReadinessFilter === 'invalid-invitee-count' && readinessChecks.invalidInviteeCount);
+                    || (guestReadinessFilter === 'save-issue' && hasSaveIssue);
 
                 return matchesSearch
                     && matchesCategory
                     && matchesWhatsApp
                     && matchesRsvp
+                    && (!pendingRsvpEventId || rsvpSummary?.eventStatuses.some(({ eventId, status }) => eventId === pendingRsvpEventId && status === 'pending'))
                     && matchesActivity
                     && matchesReadiness;
             });
@@ -1928,7 +1886,10 @@ export default function Dashboard({
         guestSearchQuery,
         guestSaveStateById,
         guestWhatsAppFilter,
+        isRsvpLoading,
+        pendingRsvpEventId,
         rsvpAnalytics.guestSummaryById,
+        rsvpLoadFailed,
         supabaseWeddingId,
         weddingData.rsvp.guests,
     ]);
@@ -1937,6 +1898,7 @@ export default function Dashboard({
         guestCategoryFilter !== 'all',
         guestWhatsAppFilter !== 'all',
         guestRsvpFilter !== 'all',
+        Boolean(pendingRsvpEventId),
         guestActivityFilter !== 'all',
         guestReadinessFilter !== 'all',
     ].filter(Boolean).length;
@@ -1945,6 +1907,7 @@ export default function Dashboard({
         setGuestCategoryFilter('all');
         setGuestWhatsAppFilter('all');
         setGuestRsvpFilter('all');
+        setPendingRsvpEventId('');
         setGuestActivityFilter('all');
         setGuestReadinessFilter('all');
         setGuestPage(1);
@@ -1974,7 +1937,7 @@ export default function Dashboard({
             if (!hasUnsavedChangesRef.current) return;
             const latestWedding = weddingDataRef.current;
             if (supabaseWeddingId) {
-                writeDashboardDraft(dashboardDraftStorageKey, latestWedding);
+                writeDashboardDraft(dashboardDraftStorageKey, latestWedding, savedWeddingContentSignatureRef.current, dirtyGuestIdsRef.current);
             } else {
                 window.localStorage.setItem(mockDashboardDraftStorageKey, JSON.stringify(latestWedding));
             }
@@ -2005,13 +1968,13 @@ export default function Dashboard({
         return isDirty;
     };
 
-    const updateWeddingData = (updater: (current: SampleWeddingData) => SampleWeddingData) => {
+    const updateWeddingData = (updater: (current: SampleWeddingData) => SampleWeddingData, guestId?: string) => {
+        if (guestId && pendingGuestDeletionIds.current.has(resolveGuestAutosaveId(guestId))) return;
         const nextWedding = updater(weddingDataRef.current);
         weddingDataRef.current = nextWedding;
         setWeddingData(nextWedding);
-        queueDashboardDraftWrite();
-        hasUnsavedChangesRef.current = true;
-        setHasUnsavedChanges(true);
+        if (guestId) markGuestDirty(guestId);
+        syncDashboardDirtyState();
         setSaveStatus('');
         setSaveError('');
         setSaveErrorDetail('');
@@ -2025,7 +1988,7 @@ export default function Dashboard({
         const issues: string[] = [];
         const readinessChecks = getGuestReadinessChecks(guest);
         if (dirtyGuestIdsRef.current.has(resolveGuestAutosaveId(guest.id))) {
-            issues.push('Save this guest before sending or recording an invitation.');
+            issues.push('Save this guest before sending on WhatsApp.');
         }
         if (supabaseWeddingId && !isPersistedGuestMessageId(guest.id)) issues.push('Wait for this guest to finish saving.');
         if (readinessChecks.missingName) issues.push('Add a guest or family name.');
@@ -2063,6 +2026,8 @@ export default function Dashboard({
         const nextGuest = currentVersion > savedVersion
             ? { ...currentGuest, id: savedGuest.id, updatedAt: savedGuest.updatedAt }
             : savedGuest;
+        const hasNewerGuestChanges = currentVersion > savedVersion
+            && getGuestDraftSignature(nextGuest) !== getGuestDraftSignature(savedGuest);
         const nextGuests = [...currentWedding.rsvp.guests];
         nextGuests[guestIndex] = nextGuest;
         const nextWedding = {
@@ -2075,7 +2040,8 @@ export default function Dashboard({
 
         if (sourceGuestId !== savedGuest.id) {
             guestAutosaveAliasesRef.current.set(sourceGuestId, savedGuest.id);
-            guestAutosaveAliasesRef.current.set(resolvedSourceId, savedGuest.id);
+            if (resolvedSourceId !== savedGuest.id) guestAutosaveAliasesRef.current.set(resolvedSourceId, savedGuest.id);
+            if (pendingGuestDeletionIds.current.has(sourceGuestId)) pendingGuestDeletionIds.current.add(savedGuest.id);
             guestAutosaveVersionsRef.current.set(savedGuest.id, currentVersion);
             dirtyGuestIdsRef.current.delete(sourceGuestId);
             dirtyGuestIdsRef.current.delete(resolvedSourceId);
@@ -2087,7 +2053,7 @@ export default function Dashboard({
         }
         dirtyGuestIdsRef.current.delete(sourceGuestId);
         dirtyGuestIdsRef.current.delete(resolvedSourceId);
-        if (currentVersion > savedVersion) {
+        if (hasNewerGuestChanges) {
             dirtyGuestIdsRef.current.add(savedGuest.id);
         } else {
             dirtyGuestIdsRef.current.delete(savedGuest.id);
@@ -2100,7 +2066,7 @@ export default function Dashboard({
             const next = { ...current };
             delete next[sourceGuestId];
             delete next[resolvedSourceId];
-            next[savedGuest.id] = { phase: currentVersion > savedVersion ? 'pending' : 'saved' };
+            next[savedGuest.id] = { phase: hasNewerGuestChanges ? 'pending' : 'saved' };
             return next;
         });
         syncDashboardDirtyState();
@@ -2111,6 +2077,7 @@ export default function Dashboard({
         requestedVersion?: number
     ): Promise<boolean> => {
         let guestId = resolveGuestAutosaveId(requestedGuestId);
+        if (pendingGuestDeletionIds.current.has(guestId)) return false;
         const existingSave = guestAutosaveInFlightRef.current.get(guestId);
         if (existingSave) {
             const existingResult = await existingSave;
@@ -2123,6 +2090,7 @@ export default function Dashboard({
             return persistGuestDraft(guestId);
         }
         guestId = resolveGuestAutosaveId(requestedGuestId);
+        if (!dirtyGuestIdsRef.current.has(guestId)) return true;
         const guest = weddingDataRef.current.rsvp.guests.find((item) => item.id === guestId || item.id === requestedGuestId);
         if (!guest) return true;
 
@@ -2222,16 +2190,21 @@ export default function Dashboard({
 
     const markGuestDirty = (guestId: string) => {
         const resolvedId = resolveGuestAutosaveId(guestId);
+        const guest = weddingDataRef.current.rsvp.guests.find((item) => item.id === resolvedId);
+        const savedGuest = savedGuestSnapshotsRef.current.get(resolvedId);
+        const hasSaveInFlight = guestAutosaveInFlightRef.current.has(resolvedId)
+            || guestAutosaveInFlightRef.current.has(guestId);
+        if (!hasSaveInFlight && guest && savedGuest && getGuestDraftSignature(guest) === getGuestDraftSignature(savedGuest)) {
+            dirtyGuestIdsRef.current.delete(resolvedId);
+            guestAutosaveErrorsRef.current.delete(resolvedId);
+            setGuestSaveStateById((current) => ({ ...current, [resolvedId]: { phase: 'saved' } }));
+            return;
+        }
         const nextVersion = (guestAutosaveVersionsRef.current.get(resolvedId) ?? 0) + 1;
         guestAutosaveVersionsRef.current.set(resolvedId, nextVersion);
         guestAutosaveErrorsRef.current.delete(resolvedId);
         dirtyGuestIdsRef.current.add(resolvedId);
         setGuestSaveStateById((current) => ({ ...current, [resolvedId]: { phase: 'pending' } }));
-        return nextVersion;
-    };
-    const markAndSaveGuest = (guestId: string) => {
-        markGuestDirty(guestId);
-        void persistGuestDraft(guestId);
     };
 
 
@@ -2282,7 +2255,7 @@ export default function Dashboard({
 
     const cancelGuestChanges = (guestId: string) => {
         const resolvedId = resolveGuestAutosaveId(guestId);
-        if (guestAutosaveInFlightRef.current.has(resolvedId)) return;
+        if (guestAutosaveInFlightRef.current.has(resolvedId) || pendingGuestDeletionIds.current.has(resolvedId)) return;
         const snapshot = savedGuestSnapshotsRef.current.get(resolvedId)
             ?? savedGuestSnapshotsRef.current.get(guestId);
         const currentWedding = weddingDataRef.current;
@@ -2316,7 +2289,7 @@ export default function Dashboard({
         setSaveStatus(snapshot ? 'Guest changes discarded' : 'Unsaved guest removed');
     };
     const handleSaveDraft = async () => {
-        if (isSaveInFlightRef.current) return false;
+        if (isSaveInFlightRef.current || pendingGuestDeletionIds.current.size || guestCsvImportInFlightRef.current) return false;
         isSaveInFlightRef.current = true;
         setIsSavingDashboard(true);
         setSaveError('');
@@ -2324,9 +2297,15 @@ export default function Dashboard({
         setSaveStatus('Saving...');
 
         try {
-            await saveDirtyGuests();
-
-            let weddingToSave = cloneWedding(weddingDataRef.current);
+            const guestSaveFailures = await saveDirtyGuests();
+            let dashboardAtSubmission = weddingDataRef.current;
+            if (getWeddingContentDraftSignature(dashboardAtSubmission) === savedWeddingContentSignatureRef.current
+                && pendingWeddingMediaDeletions.length === 0) {
+                const hasRemainingChanges = syncDashboardDirtyState();
+                setSaveStatus(hasRemainingChanges ? '' : 'Saved');
+                return guestSaveFailures.length === 0 && !hasRemainingChanges;
+            }
+            let weddingToSave = cloneWedding(dashboardAtSubmission);
 
             if (supabaseWeddingId) {
                 if (validation.slug || validation.brideName || validation.groomName) {
@@ -2346,17 +2325,19 @@ export default function Dashboard({
                         setSaveErrorDetail(refreshed.error);
                         return null;
                     }
-                    return rebaseWeddingDraftOnAuthoritativeState(
-                        weddingDataRef.current,
+                    const draft = weddingDataRef.current;
+                    return { draft, wedding: rebaseWeddingDraftOnAuthoritativeState(
+                        draft,
                         refreshed.wedding,
                         savedWeddingContentSignatureRef.current,
                         dirtyGuestIdsRef.current
-                    );
+                    ) };
                 };
 
                 const refreshedWedding = await refreshWeddingForSave();
                 if (!refreshedWedding) return false;
-                weddingToSave = refreshedWedding;
+                dashboardAtSubmission = refreshedWedding.draft;
+                weddingToSave = refreshedWedding.wedding;
 
                 let guestCapacityError = getGuestCapacityError(weddingToSave);
                 if (guestCapacityError) {
@@ -2371,7 +2352,8 @@ export default function Dashboard({
                 if (result.error && isGuestSaveVersionConflict(undefined, result.detail)) {
                     const retryWedding = await refreshWeddingForSave();
                     if (!retryWedding) return false;
-                    weddingToSave = retryWedding;
+                    dashboardAtSubmission = retryWedding.draft;
+                    weddingToSave = retryWedding.wedding;
                     guestCapacityError = getGuestCapacityError(weddingToSave);
                     if (guestCapacityError) {
                         setSaveStatus('');
@@ -2430,18 +2412,20 @@ export default function Dashboard({
             const persistedWedding = cloneWedding(weddingToSave);
             savedWeddingContentSignatureRef.current = getWeddingContentDraftSignature(persistedWedding);
             const failedGuestIds = pruneGuestAutosaveErrors();
-            persistedWedding.rsvp.guests.forEach((guest) => {
-                if (!dirtyGuestIdsRef.current.has(resolveGuestAutosaveId(guest.id))) {
-                    savedGuestSnapshotsRef.current.set(guest.id, cloneGuestDraft(guest));
-                }
-            });
+            if (weddingDataRef.current.rsvp.guests !== dashboardAtSubmission.rsvp.guests) {
+                persistedWedding.rsvp.guests = weddingDataRef.current.rsvp.guests;
+            } else {
+                persistedWedding.rsvp.guests.forEach((guest) => {
+                    if (!dirtyGuestIdsRef.current.has(resolveGuestAutosaveId(guest.id))) {
+                        savedGuestSnapshotsRef.current.set(guest.id, cloneGuestDraft(guest));
+                    }
+                });
+            }
             const guestSaveWarning = failedGuestIds.length > 0
                 ? `${failedGuestIds.length} guest draft${failedGuestIds.length === 1 ? '' : 's'} could not be saved. Website changes were saved; review the guest row${failedGuestIds.length === 1 ? '' : 's'} marked Save failed and retry.`
                 : '';
-            const hasNewerWebsiteChanges = (
-                getWeddingContentDraftSignature(weddingDataRef.current)
-                !== savedWeddingContentSignatureRef.current
-            );
+            const submittedContentSignature = getWeddingContentDraftSignature(dashboardAtSubmission);
+            const hasNewerWebsiteChanges = getWeddingContentDraftSignature(weddingDataRef.current) !== submittedContentSignature;
             const hasNewerChanges = (
                 hasNewerWebsiteChanges
                 || dirtyGuestIdsRef.current.size > 0
@@ -2451,17 +2435,15 @@ export default function Dashboard({
                 const currentWedding = rebaseWeddingDraftOnAuthoritativeState(
                     weddingDataRef.current,
                     persistedWedding,
-                    getWeddingContentDraftSignature(weddingToSave),
+                    submittedContentSignature,
                     dirtyGuestIdsRef.current
                 );
                 weddingDataRef.current = currentWedding;
                 setWeddingData(currentWedding);
-                syncDashboardDirtyState();
+                const hasRemainingChanges = syncDashboardDirtyState();
                 setSaveStatus(guestSaveWarning
                     ? 'Website changes saved. Guest attention is still needed.'
-                    : mediaCleanupWarning
-                        ? 'Saved earlier changes with an image cleanup warning. Newer changes are still unsaved.'
-                        : 'Saved earlier changes. Newer changes are still unsaved.');
+                    : hasRemainingChanges ? 'Saved earlier changes. Newer changes are still unsaved.' : 'Saved');
             } else {
                 setWeddingData(persistedWedding);
                 weddingDataRef.current = persistedWedding;
@@ -2490,6 +2472,7 @@ export default function Dashboard({
     };
 
     const handleResetDraft = async () => {
+        if (isSaveInFlightRef.current || pendingGuestDeletionIds.current.size || guestAutosaveInFlightRef.current.size) return;
         if (!window.confirm('Discard unsaved changes and reload the last saved version?')) return;
         clearDashboardDraft(dashboardDraftStorageKey);
         window.localStorage.removeItem(mockDashboardDraftStorageKey);
@@ -2523,7 +2506,8 @@ export default function Dashboard({
         setIsPreviewRefreshing(true);
 
         try {
-            if (supabaseWeddingId && !hasUnsavedChangesRef.current) {
+            if (supabaseWeddingId && !hasUnsavedChangesRef.current && !pendingGuestDeletionIds.current.size) {
+                const weddingAtRefresh = weddingDataRef.current;
                 const refreshed = await loadSupabaseWeddingBundle(supabaseWeddingId, {
                     includeGuests: true,
                     client: authenticatedDataClient ?? undefined,
@@ -2535,11 +2519,13 @@ export default function Dashboard({
                     return;
                 }
 
-                const nextWedding = normalizeWedding(refreshed.wedding);
-                setWeddingData(nextWedding);
-                weddingDataRef.current = nextWedding;
-                savedWeddingContentSignatureRef.current = getWeddingContentDraftSignature(nextWedding);
-                resetGuestSaveTracking(nextWedding.rsvp.guests);
+                if (weddingDataRef.current === weddingAtRefresh && !pendingGuestDeletionIds.current.size) {
+                    const nextWedding = normalizeWedding(refreshed.wedding);
+                    setWeddingData(nextWedding);
+                    weddingDataRef.current = nextWedding;
+                    savedWeddingContentSignatureRef.current = getWeddingContentDraftSignature(nextWedding);
+                    resetGuestSaveTracking(nextWedding.rsvp.guests);
+                }
             }
 
             setPreviewRefreshNonce((current) => current + 1);
@@ -2646,11 +2632,9 @@ export default function Dashboard({
         setSaveErrorDetail('');
         setMediaUploadingSection(section);
         if (section === 'closing-gallery') setIsClosingImageUploading(true);
-        if (section === 'whatsapp') setIsWhatsAppPreviewImageUploading(true);
         const result = await uploadWeddingMedia({ weddingId: supabaseWeddingId, file, section });
         setMediaUploadingSection('');
         if (section === 'closing-gallery') setIsClosingImageUploading(false);
-        if (section === 'whatsapp') setIsWhatsAppPreviewImageUploading(false);
 
         if (result.error || !result.asset) {
             setSaveError(result.error || 'Could not upload this image.');
@@ -2826,15 +2810,7 @@ export default function Dashboard({
                     guestIndex === index ? { ...guest, [key]: value } : guest
                 )),
             },
-        }));
-        if (guestId) markGuestDirty(guestId);
-    };
-
-    const normalizeGuestPhoneAtIndex = (index: number) => {
-        const guest = weddingDataRef.current.rsvp.guests[index];
-        if (!guest) return;
-        const { canonicalPhone } = validateGuestPhone(guest.phone);
-        if (canonicalPhone && canonicalPhone !== guest.phone) updateGuest(index, 'phone', canonicalPhone);
+        }), guestId);
     };
 
     const updateGuestFamilySize = (index: number, value: number) => {
@@ -2870,21 +2846,20 @@ export default function Dashboard({
                     return { ...guest, invitedCount: familySize, invitedEventCounts };
                 }),
             },
-        }));
-        if (guestId) markAndSaveGuest(guestId);
+        }), guestId);
         return true;
     };
-    const finishGuestEdit = async (
-        guestIndex: number,
-        guestId: string,
-        field: GuestEditableField
-    ) => {
-        if (field === 'phone') normalizeGuestPhoneAtIndex(guestIndex);
-        setEditingGuestField(null);
-
+    const saveGuestDetails = async (guestId: string, fields: { guestName: string; phone: string; category: string; familySize: number }) => {
         const resolvedId = resolveGuestAutosaveId(guestId);
+        const guestIndex = weddingDataRef.current.rsvp.guests.findIndex((guest) => guest.id === resolvedId);
+        if (guestIndex < 0 || !updateGuestFamilySize(guestIndex, fields.familySize)) return false;
+        const currentGuest = weddingDataRef.current.rsvp.guests[guestIndex];
+        for (const key of ["guestName", "phone", "category"] as const) {
+            const value = key === "phone" ? validateGuestPhone(fields.phone).canonicalPhone ?? fields.phone.trim() : fields[key].trim();
+            if (currentGuest[key] !== value) updateGuest(guestIndex, key, value);
+        }
         if (!dirtyGuestIdsRef.current.has(resolvedId)) {
-            setSaveStatus('Guest already saved');
+            setEditingGuestField(null);
             return true;
         }
         return handleSaveGuest(resolvedId);
@@ -2918,8 +2893,8 @@ export default function Dashboard({
                     };
                 }),
             },
-        }));
-        markAndSaveGuest(currentGuest.id);
+        }), currentGuest.id);
+        void persistGuestDraft(currentGuest.id);
     };
 
     const updateGuestEventInvitedCount = (guestIndex: number, eventId: string, value: number) => {
@@ -2943,8 +2918,8 @@ export default function Dashboard({
                     };
                 }),
             },
-        }));
-        if (guestId) markAndSaveGuest(guestId);
+        }), guestId);
+        if (guestId) void persistGuestDraft(guestId);
     };
 
     const updateGuestEventInviteScope = (guestIndex: number, eventId: string, scope: InviteeCountDisplayMode) => {
@@ -2973,8 +2948,8 @@ export default function Dashboard({
                     };
                 }),
             },
-        }));
-        if (guestId) markAndSaveGuest(guestId);
+        }), guestId);
+        if (guestId) void persistGuestDraft(guestId);
     };
     const addGuest = () => {
         if (cannotAddGuest) {
@@ -3001,20 +2976,13 @@ export default function Dashboard({
                 ...current.rsvp,
                 guests: [newGuest, ...current.rsvp.guests],
             },
-        }));
-        setGuestSearchQuery('');
-        setGuestCategoryFilter('all');
-        setGuestWhatsAppFilter('all');
-        setGuestRsvpFilter('all');
-        setGuestActivityFilter('all');
-        setGuestReadinessFilter('all');
-        setGuestPage(1);
+        }), newGuest.id);
+        clearGuestFilters();
         setExpandedGuestId(newGuest.id);
         setSaveError('');
         setSaveErrorDetail('');
         setSaveStatus('New guest draft created. Use the edit icons to complete text details; Family Size and invited-event changes save automatically.');
-        const initialSaveVersion = markGuestDirty(newGuest.id);
-        void persistGuestDraft(newGuest.id, initialSaveVersion);
+        void persistGuestDraft(newGuest.id);
     };
 
     const getGuestInviteLink = (guest: WeddingGuest) => {
@@ -3023,234 +2991,168 @@ export default function Dashboard({
 
     const getGuestInviteUrl = (guest: WeddingGuest) => `${window.location.origin}${getGuestInviteLink(guest)}`;
 
-    const updateWhatsAppSetting = <Key extends keyof SampleWeddingData['whatsapp']>(
-        key: Key,
-        value: SampleWeddingData['whatsapp'][Key]
-    ) => {
-        updateWeddingData((current) => ({
-            ...current,
-            whatsapp: {
-                ...current.whatsapp,
-                [key]: value,
-            },
-        }));
+    const getManualWhatsAppMessage = (guest: WeddingGuest, kind: GuestMessageType) => {
+        const inviteLink = getGuestInviteUrl(guest);
+        const template = kind === 'reminder' ? weddingData.whatsapp.reminderMessage : weddingData.whatsapp.inviteMessage;
+        const fallback = kind === 'reminder' ? defaultWhatsAppReminderMessage : defaultWhatsAppInviteMessage;
+        const message = renderWhatsAppInviteMessage(template.trim() || fallback, {
+            guestName: guest.guestName.trim(),
+            coupleName: weddingData.couple.displayName,
+            brideName: weddingData.couple.brideName,
+            groomName: weddingData.couple.groomName,
+            inviteLink,
+        }).trim();
+        return message.includes(inviteLink) ? message : `${message}\n\n${inviteLink}`;
     };
 
-    const activeWhatsAppMessage = whatsAppMessageMode === 'invitation'
-        ? weddingData.whatsapp.inviteMessage
-        : weddingData.whatsapp.reminderMessage;
-
-    const updateWhatsAppMessage = (message: string) => {
-        updateWhatsAppSetting(
-            whatsAppMessageMode === 'invitation' ? 'inviteMessage' : 'reminderMessage',
-            message
-        );
+    const getManualWhatsAppUrl = (digits: string, message: string) => {
+        // Use the web composer on desktop to preserve emoji in prefilled messages.
+        const isMobile = /Android|iPhone|iPad|iPod/i.test(window.navigator.userAgent);
+        const url = new URL(isMobile ? `https://wa.me/${digits}` : 'https://web.whatsapp.com/send');
+        if (!isMobile) url.searchParams.set('phone', digits);
+        url.searchParams.set('text', message);
+        return url.href;
     };
 
-    const insertWhatsAppMessageContent = (content: string) => {
-        const textarea = whatsappMessageTextareaRef.current;
-        const selectionStart = textarea?.selectionStart ?? activeWhatsAppMessage.length;
-        const selectionEnd = textarea?.selectionEnd ?? selectionStart;
-        const nextMessage = `${activeWhatsAppMessage.slice(0, selectionStart)}${content}${activeWhatsAppMessage.slice(selectionEnd)}`;
-        const nextCursorPosition = selectionStart + content.length;
-
-        updateWhatsAppMessage(nextMessage);
-        window.requestAnimationFrame(() => {
-            whatsappMessageTextareaRef.current?.focus();
-            whatsappMessageTextareaRef.current?.setSelectionRange(nextCursorPosition, nextCursorPosition);
-        });
-    };
-
-    const uploadWhatsAppPreviewImage = async (file: File) => {
-        await uploadWeddingImage(file, 'whatsapp', (imageSrc) => {
-            updateWhatsAppSetting('previewImageSrc', imageSrc);
-            setIsWhatsAppPreviewImagePickerOpen(false);
-        });
-    };
-
-    const getGuestWhatsAppMessage = (guest: WeddingGuest, messageType: GuestMessageType) => {
-        const inviteUrl = getGuestInviteUrl(guest);
-        return renderWhatsAppInviteMessage(
-            messageType === 'invitation'
-                ? weddingData.whatsapp.inviteMessage
-                : weddingData.whatsapp.reminderMessage,
-            {
-                guestName: guest.guestName || 'there',
-                coupleName: weddingData.couple.displayName,
-                brideName: weddingData.couple.brideName,
-                groomName: weddingData.couple.groomName,
-                inviteLink: inviteUrl,
-            }
-        );
-    };
-
-    const getGuestWhatsAppUrl = (guest: WeddingGuest, messageType: GuestMessageType) => {
-        if (!getGuestInvitationReadiness(guest).ready) return '';
-        return buildWhatsAppUrl(guest.phone, getGuestWhatsAppMessage(guest, messageType));
-    };
-
-    const canRecordGuestMessageHistory = (guest: WeddingGuest) => (
-        getGuestInvitationReadiness(guest).ready
-    );
-
-    const reviewDashboardWhatsAppBatch = (messageType: DashboardWhatsAppMessageType) => {
-        const selectedIds = new Set(selectedGuestIds);
-        const recipients = weddingData.rsvp.guests.filter((guest) => selectedIds.has(guest.id)).map((guest) => {
-            const isReminder = messageType === 'reminder';
-            const existing = (isReminder ? dashboardReminderStatuses : dashboardInviteStatuses).get(guest.id);
-            const alreadyInvited = guestMessageHistoryByGuestId.get(guest.id)?.some((entry) => entry.messageType === 'invitation');
-            const readiness = getGuestInvitationReadiness(guest);
-            const phone = validateGuestPhone(guest.phone ?? '').canonicalPhone;
-            let excludedReason = readiness.message || (!phone ? 'Add a valid phone number.' : '');
-            if (existing?.blocksRetry) {
-                excludedReason = isReminder ? 'Reminder already recorded' : dashboardWhatsAppLabel(existing.state);
-            } else if (isReminder) {
-                excludedReason ||= getDashboardReminderIssue(guest.id);
-            } else if (alreadyInvited) {
-                excludedReason = 'Already marked as invited';
-            }
-            return { id: guest.id, name: guest.guestName.trim() || 'Unnamed guest', phone: phone ?? '', excludedReason };
-        });
-        if (recipients.length) setDashboardWhatsAppBatch({ guests: recipients, messageType });
-    };
-
-    const getDashboardReminderIssue = (guestId: string) => {
-        if (isRsvpLoading) return 'Wait for RSVP responses to load';
-        const pending = rsvpAnalytics.guestSummaryById.get(guestId)?.eventStatuses.some(({ status }) => status === 'pending');
-        const inviteState = dashboardInviteStatuses.get(guestId)?.state;
-        const invitationRecorded = inviteState === 'accepted' || isDashboardWhatsAppSent(inviteState)
-            || guestMessageHistoryByGuestId.get(guestId)?.some(({ messageType }) => messageType === 'invitation');
-        if (!invitationRecorded) return 'Send the invitation first';
-        return pending ? '' : 'No unanswered RSVPs';
-    };
-
-    const getGuestReminderSummary = (guestId: string, manualReminders: GuestMessageHistoryEntry[]) => {
-        const cloudReminder = dashboardReminderStatuses.get(guestId);
-        const cloudSentAt = isDashboardWhatsAppSent(cloudReminder?.state) ? cloudReminder?.createdAt : undefined;
-        const lastSentAt = [manualReminders[0]?.sentAt, cloudSentAt].filter((date) => date !== undefined)
-            .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-        if (lastSentAt) {
-            const count = manualReminders.length + Number(Boolean(cloudSentAt));
-            return count + ' sent · Last ' + new Date(lastSentAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    const applyGuestHistoryChange = (update: (entries: GuestMessageHistoryEntry[]) => GuestMessageHistoryEntry[]) => {
+        try {
+            const cachedHistory = loadStoredGuestMessageHistory(guestMessageHistoryStorageScope);
+            persistStoredGuestMessageHistory(guestMessageHistoryStorageScope, update(cachedHistory));
+        } catch {
+            // A wedding backed by Supabase can recover its history from the server.
+            if (!supabaseWeddingId) return false;
         }
-        return cloudReminder ? dashboardWhatsAppLabel(cloudReminder.state) : 'None sent';
+        setGuestMessageHistory(update);
+        if (supabaseWeddingId) setGuestMessageHistoryVersion((version) => version + 1);
+        return true;
     };
 
-    const dashboardWhatsAppAction = (guest: WeddingGuest) => {
-        const sendingEnabled = dashboardWhatsApp.state?.sendingEnabled;
-        const invite = dashboardInviteStatuses.get(guest.id);
-        const reminder = dashboardReminderStatuses.get(guest.id);
-        const phone = validateGuestPhone(guest.phone ?? '').canonicalPhone;
-        const ready = Boolean(phone && getGuestInvitationReadiness(guest).ready);
-        const openMessage = (messageType: DashboardWhatsAppMessageType) => {
-            if (phone) setDashboardWhatsAppGuest({ id: guest.id, name: guest.guestName, phone, messageType });
-        };
+    const recordManualWhatsAppSend = async (guest: WeddingGuest, kind: GuestMessageType, message: string) => {
+        const key = `${guest.id}:${kind}`;
+        if (recordingGuestMessages.current.has(key)) return false;
+        recordingGuestMessages.current.add(key);
+        try {
+            let entry: GuestMessageHistoryEntry;
+            if (supabaseWeddingId) {
+                const result = await recordGuestMessageSent({
+                    weddingId: supabaseWeddingId,
+                    guestId: guest.id,
+                    messageType: kind,
+                    messageSnapshot: message,
+                });
+                if (!result.entry) return false;
+                entry = result.entry;
+            } else {
+                const sentAt = new Date().toISOString();
+                entry = {
+                    id: window.crypto.randomUUID(),
+                    weddingId: `mock:${weddingData.wedding.slug}`,
+                    guestId: guest.id,
+                    messageType: kind,
+                    messageSnapshot: message,
+                    sentAt,
+                    recordedBy: user?.id,
+                    createdAt: sentAt,
+                };
+            }
+            return applyGuestHistoryChange((current) => [entry, ...current.filter((item) => item.id !== entry.id)]);
+        } catch {
+            return false;
+        } finally {
+            recordingGuestMessages.current.delete(key);
+        }
+    };
 
-        if (!invite && !reminder && !(sendingEnabled && ready)) return null;
+    const removeManualWhatsAppSend = async (entryId: string) => {
+        try {
+            if (supabaseWeddingId) {
+                const result = await removeGuestMessageHistoryEntry(supabaseWeddingId, entryId);
+                if (result.error) return false;
+            }
+
+            return applyGuestHistoryChange((current) => current.filter((entry) => entry.id !== entryId));
+        } catch {
+            return false;
+        }
+    };
+
+    const copyGuestInviteLink = async (guest: WeddingGuest) => {
+        try {
+            await window.navigator.clipboard.writeText(getGuestInviteUrl(guest));
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
+    const guestEventCountLabel = (guest: WeddingGuest, eventId: string) => {
+        const count = getGuestEventInvitedCount(guest, eventId);
+        return getGuestEventInviteScope(guest, eventId) === "all" ? "All (" + count + ")" : count;
+    };
+
+    const renderGuestRsvpActivity = (guestId: string) => {
+        const response = rsvpAnalytics.guestSummaryById.get(guestId);
+        if (isRsvpLoading) return <p className="guest-rsvp-progress">Loading RSVP…</p>;
+        if (rsvpLoadFailed) return <p className="guest-rsvp-progress">RSVP unavailable</p>;
+        const statuses = response?.eventStatuses ?? [];
+        const lastReply = response?.lastUpdated ? new Date(response.lastUpdated) : null;
         return (
-            <div className="guest-link-actions compact">
-                {ready && (sendingEnabled || invite) ? (
-                    <button type="button" onClick={() => openMessage('invitation')}>
-                        {invite ? 'Shaadi Nyota · ' + dashboardWhatsAppLabel(invite.state) : 'Send with Shaadi Nyota'}
-                    </button>
-                ) : invite && <span>{'Shaadi Nyota · ' + dashboardWhatsAppLabel(invite.state)}</span>}
-                {ready && (reminder || (sendingEnabled && !getDashboardReminderIssue(guest.id))) ? (
-                    <button type="button" onClick={() => openMessage('reminder')}>
-                        {reminder ? 'RSVP reminder · ' + dashboardWhatsAppLabel(reminder.state) : 'Remind with Shaadi Nyota'}
-                    </button>
-                ) : reminder && <span>{'RSVP reminder · ' + dashboardWhatsAppLabel(reminder.state)}</span>}
+            <div className="guest-rsvp-detail">
+                <strong className="guest-rsvp-progress">{getGuestRsvpProgress(statuses.map(({ status }) => status))}</strong>
+                {statuses.length > 0 && (
+                    <dl className="guest-rsvp-status-list">
+                        {statuses.map(({ eventId, eventName, status, label }) => (
+                            <div key={eventId}><dt>{eventName}</dt><dd data-status={status}>{status === 'pending' ? 'Awaiting reply' : label}</dd></div>
+                        ))}
+                    </dl>
+                )}
+                {lastReply && Number.isFinite(lastReply.getTime()) && (
+                    <small className="guest-rsvp-date">Last reply <time dateTime={response?.lastUpdated} title={lastReply.toLocaleString()}>
+                        {lastReply.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                    </time></small>
+                )}
             </div>
         );
     };
 
-    const confirmGuestMessageSent = async (guest: WeddingGuest, messageType: GuestMessageType) => {
-        const invitationReadiness = getGuestInvitationReadiness(guest);
-        if (!invitationReadiness.ready) {
-            setSaveStatus('');
-            setSaveError(invitationReadiness.message || 'Complete and save this guest before recording an invitation or reminder.');
-            setSaveErrorDetail('');
-            return;
-        }
-
-        const savingKey = `${guest.id}:${messageType}`;
-        setGuestMessageHistorySavingKey(savingKey);
-        setSaveError('');
-        setSaveErrorDetail('');
-
-        let entry: GuestMessageHistoryEntry;
-        if (supabaseWeddingId) {
-            const result = await recordGuestMessageSent({
-                weddingId: supabaseWeddingId,
-                guestId: guest.id,
-                messageType,
-                messageSnapshot: getGuestWhatsAppMessage(guest, messageType),
-            });
-            if (result.error || !result.entry) {
-                setGuestMessageHistorySavingKey('');
-                setSaveError(result.error || 'Could not update WhatsApp tracking. Please try again.');
-                setSaveErrorDetail(result.detail);
-                return;
-            }
-            entry = result.entry;
-        } else {
-            const sentAt = new Date().toISOString();
-            entry = {
-                id: window.crypto.randomUUID(),
-                weddingId: `mock:${weddingData.wedding.slug}`,
-                guestId: guest.id,
-                messageType,
-                messageSnapshot: getGuestWhatsAppMessage(guest, messageType),
-                sentAt,
-                recordedBy: user?.id,
-                createdAt: sentAt,
-            };
-        }
-
-        setGuestMessageHistory((current) => {
-            const next = [entry, ...current];
-            persistStoredGuestMessageHistory(guestMessageHistoryStorageScope, next);
-            return next;
-        });
-        setGuestMessageHistorySavingKey('');
-        setSaveStatus(messageType === 'invitation' ? 'Invitation marked as sent' : 'Reminder marked as sent');
-    };
-
-    const removeGuestMessageRecord = async (entry: GuestMessageHistoryEntry) => {
-        if (!window.confirm('Remove this manually recorded WhatsApp send?')) return;
-
-        setGuestMessageHistorySavingKey(entry.id);
-        if (supabaseWeddingId) {
-            const result = await removeGuestMessageHistoryEntry(supabaseWeddingId, entry.id);
-            if (result.error) {
-                setGuestMessageHistorySavingKey('');
-                setSaveError(result.error);
-                setSaveErrorDetail(result.detail);
-                return;
-            }
-        }
-
-        setGuestMessageHistory((current) => {
-            const next = current.filter((item) => item.id !== entry.id);
-            persistStoredGuestMessageHistory(guestMessageHistoryStorageScope, next);
-            return next;
-        });
-        setGuestMessageHistorySavingKey('');
-        setSaveStatus('WhatsApp send record removed');
-    };
-
-    const whatsAppPreviewGuest = weddingData.rsvp.guests[0];
-    const whatsAppPreviewMessage = renderWhatsAppInviteMessage(activeWhatsAppMessage, {
-        guestName: whatsAppPreviewGuest?.guestName || 'Guest Name',
-        coupleName: weddingData.couple.displayName,
-        brideName: weddingData.couple.brideName,
-        groomName: weddingData.couple.groomName,
-        inviteLink: whatsAppPreviewGuest
-            ? getGuestInviteUrl(whatsAppPreviewGuest)
-            : `${window.location.origin}/${weddingData.wedding.slug}/invite/guest-code`,
-    });
-
-    const copyGuestInviteLink = async (guest: WeddingGuest) => {
-        await window.navigator.clipboard?.writeText(getGuestInviteUrl(guest));
+    const renderGuestInvitationActions = (guest: WeddingGuest, renderLayout?: (sharing: ReactNode, activity: ReactNode) => ReactNode) => {
+        const history = guestMessageHistoryByGuestId.get(guest.id) ?? [];
+        const invite = dashboardInviteStatuses.get(guest.id);
+        const invitationRecorded = history.some((entry) => entry.messageType === 'invitation');
+        const wasInvited = invitationRecorded || isDashboardWhatsAppSent(invite?.state);
+        const awaitingRsvp = rsvpAnalytics.guestSummaryById.get(guest.id)?.eventStatuses.some(({ status }) => status === 'pending');
+        const digits = validateGuestPhone(guest.phone).whatsappDigits;
+        const isSaved = !dirtyGuestIdsRef.current.has(resolveGuestAutosaveId(guest.id))
+            && (!supabaseWeddingId || isPersistedGuestMessageId(guest.id));
+        const recordIssue = isSaved ? '' : 'Save this guest before recording a send.';
+        const inviteIssue = getGuestInvitationReadiness(guest).message
+            || (!digits ? 'Add a valid phone number.' : '')
+            || (!guest.inviteCode ? 'Save this guest to create their invitation link.' : '');
+        const reminderIssue = inviteIssue
+            || (isGuestMessageHistoryLoading || isRsvpLoading ? 'Guest activity is still loading.' : '')
+            || (rsvpLoadFailed ? 'Refresh the page to check this guest’s RSVP before sending a reminder.' : '')
+            || (!wasInvited ? 'Send or record the invitation first.' : '')
+            || (!awaitingRsvp ? 'This guest has answered all invited events.' : '');
+        const inviteMessage = inviteIssue ? '' : getManualWhatsAppMessage(guest, 'invitation');
+        const reminderMessage = reminderIssue ? '' : getManualWhatsAppMessage(guest, 'reminder');
+        return (
+            <DashboardGuestInvitationActions
+                invite={invite}
+                reminder={dashboardReminderStatuses.get(guest.id)}
+                history={history}
+                recordIssue={recordIssue}
+                checkingDelivery={dashboardWhatsApp.loading || isGuestMessageHistoryLoading}
+                historyError={Boolean(guestMessageHistoryError)}
+                inviteIssue={inviteIssue}
+                reminderIssue={reminderIssue}
+                inviteUrl={digits && inviteMessage ? getManualWhatsAppUrl(digits, inviteMessage) : ''}
+                reminderUrl={digits && reminderMessage ? getManualWhatsAppUrl(digits, reminderMessage) : ''}
+                onCopy={() => copyGuestInviteLink(guest)}
+                onRecord={(kind) => recordManualWhatsAppSend(guest, kind, guest.inviteCode ? getManualWhatsAppMessage(guest, kind) : '')}
+                onRemove={removeManualWhatsAppSend}
+                renderLayout={renderLayout}
+            />
+        );
     };
 
     const copyWeddingWebsiteUrl = async () => {
@@ -3270,18 +3172,34 @@ export default function Dashboard({
         writeDashboardInvitationView(dashboardInvitationViewStorageKey, view);
         setInvitationManagementView(view);
     };
-    const activeDashboardTabIndex = Math.max(0, dashboardTabs.findIndex((tab) => tab.id === activeTab));
-    const activeDashboardTab = dashboardTabs[activeDashboardTabIndex];
-    const navigateToAdjacentDashboardTab = (direction: -1 | 1) => {
-        const nextTab = dashboardTabs[activeDashboardTabIndex + direction];
-        if (nextTab) navigateToDashboardTab(nextTab.id);
+    const showGuestsByRsvp = (filter: GuestRsvpFilter, eventId = '') => {
+        clearGuestFilters();
+        setGuestRsvpFilter(filter);
+        setPendingRsvpEventId(eventId);
+        setSelectedGuestIds([]);
+        selectInvitationManagementView('individual');
+        navigateToDashboardTab('guests');
     };
-    const openDashboardPreview = () => navigateToDashboardTab('preview');
-
-
-    const previewGuestInvite = async (guest: WeddingGuest) => {
-        const saved = await handleSaveDraft();
-        if (saved) window.open(getGuestInviteUrl(guest), '_blank', 'noopener,noreferrer');
+    const activeDashboardGroup = dashboardTabGroups.find((group) => group.tabs.some((tab) => tab.id === activeTab));
+    const isWebsiteEditor = activeDashboardGroup?.label === 'Website' || activeTab === 'rsvp-settings';
+    const returnFromPreview = useRef<DashboardTab>('opening-reveal');
+    const guestBeingEdited = editingGuestField && weddingData.rsvp.guests.find((guest) => guest.id === editingGuestField.guestId);
+    const openDashboardPreview = () => {
+        if (activeTab !== 'preview') returnFromPreview.current = activeTab;
+        navigateToDashboardTab('preview');
+    };
+    const openWorkspaceBilling = () => {
+        navigateToDashboardTab("overview");
+        window.requestAnimationFrame(() => {
+            const billing = document.getElementById("workspace-billing");
+            if (billing instanceof HTMLDetailsElement) {
+                billing.open = true;
+                billing.scrollIntoView({ block: "nearest" });
+            }
+        });
+    };
+    const updateLinkPreview = (field: 'previewTitle' | 'previewDescription' | 'previewImageSrc', value: string) => {
+        updateWeddingData((current) => ({ ...current, whatsapp: { ...current.whatsapp, [field]: value } }));
     };
 
     const getGuestCsvEventHeaders = () => weddingData.events.map((event) => event.eventName);
@@ -3619,7 +3537,7 @@ export default function Dashboard({
     };
 
     const importGuestCsvFile = async (file: File) => {
-        if (!file || guestCsvImportInFlightRef.current) return;
+        if (!file || guestCsvImportInFlightRef.current || pendingGuestDeletionIds.current.size) return;
         const activeAnalysis = guestCsvAnalysis?.fileName === file.name ? guestCsvAnalysis : null;
         const blockingIssueCount = activeAnalysis?.issues.filter((issue) => issue.level === 'error').length ?? 0;
         if (!activeAnalysis || blockingIssueCount > 0) {
@@ -3882,7 +3800,6 @@ export default function Dashboard({
     };
 
     const exportRsvpCsv = () => {
-        const relevantResponses = rsvpResponses.filter((response) => response.weddingSlug === weddingData.wedding.slug);
         const rows: Array<Array<string | number>> = [[
             'guestName',
             'phone',
@@ -3898,9 +3815,8 @@ export default function Dashboard({
         weddingData.rsvp.guests.forEach((guest) => {
             guest.invitedEventIds.forEach((eventId) => {
                 const weddingEvent = weddingData.events.find((eventItem) => eventItem.id === eventId);
-                const response = relevantResponses.find((storedResponse) => (
-                    storedResponse.guestId === guest.id && storedResponse.eventId === eventId
-                ));
+                const response = rsvpAnalytics.responseByGuestEvent.get(`${guest.id}:${eventId}`);
+                const invitedCount = getGuestEventInvitedCount(guest, eventId);
                 rows.push([
                     guest.guestName,
                     guest.phone,
@@ -3908,7 +3824,7 @@ export default function Dashboard({
                     guest.invitedCount,
                     weddingEvent?.eventName ?? eventId,
                     response?.status || 'pending',
-                    response?.attendingCount ?? '',
+                    response?.status === 'yes' ? getConfirmedRsvpCount(response.attendingCount, invitedCount) : response?.status === 'no' ? 0 : '',
                     guest.mealPreference || response?.mealPreference || '',
                     response?.updatedAt || '',
                 ]);
@@ -3944,7 +3860,6 @@ export default function Dashboard({
     };
 
     const handlePaymentVerificationRequest = async () => {
-        const hadUnsavedChanges = hasUnsavedChangesRef.current;
         setSaveError('');
         setSaveErrorDetail('');
         setSaveStatus('Requesting payment verification...');
@@ -3973,15 +3888,7 @@ export default function Dashboard({
         };
         weddingDataRef.current = nextWedding;
         setWeddingData(nextWedding);
-
-        if (supabaseWeddingId && hadUnsavedChanges) {
-            writeDashboardDraft(dashboardDraftStorageKey, nextWedding);
-        } else if (!supabaseWeddingId) {
-            window.localStorage.setItem(mockDashboardDraftStorageKey, JSON.stringify(nextWedding));
-        }
-
-        hasUnsavedChangesRef.current = hadUnsavedChanges;
-        setHasUnsavedChanges(hadUnsavedChanges);
+        syncDashboardDirtyState();
         setSaveStatus('Verification request submitted. We will review your payment and make the website live within 24-48 hours.');
     };
 
@@ -4003,61 +3910,71 @@ export default function Dashboard({
     };
 
     const deleteSelectedGuests = async () => {
-        const guestsToDelete = weddingData.rsvp.guests.filter((guest) => selectedGuestIds.includes(guest.id));
-        if (!guestsToDelete.length) return;
-        if (!window.confirm(`Delete ${guestsToDelete.length} selected guest${guestsToDelete.length === 1 ? '' : 's'}?`)) return;
+        if (pendingGuestDeletionIds.current.size || isSaveInFlightRef.current || guestCsvImportInFlightRef.current) return;
+        const selectedIds = new Set(selectedGuestIds.map(resolveGuestAutosaveId));
+        const guestIds = weddingDataRef.current.rsvp.guests.filter((guest) => selectedIds.has(guest.id)).map((guest) => guest.id);
+        if (!guestIds.length) return;
+        const label = `${guestIds.length} guest${guestIds.length === 1 ? '' : 's'}`;
+        if (!window.confirm(`Delete ${label}?`)) return;
 
-        if (supabaseWeddingId) {
-            const result = await deleteSupabaseGuests(supabaseWeddingId, guestsToDelete.map((guest) => guest.id));
-            if (result.error) {
-                console.error('Could not delete selected guests', result.detail || result.error);
-                setSaveError(`${result.error}${isAdminMode ? adminRlsHint : ''}`);
-                setSaveErrorDetail(result.detail || result.error);
-                return;
-            }
-
-            const refreshed = await loadSupabaseWeddingBundle(supabaseWeddingId, {
-                    includeGuests: true,
+        pendingGuestDeletionIds.current = new Set(guestIds);
+        setIsDeletingGuests(true);
+        const deletion = guestSaveQueueRef.current.then(async () => {
+            // The preceding autosave may have replaced the temporary ID with a database ID.
+            const resolvedIds = guestIds.map(resolveGuestAutosaveId);
+            if (supabaseWeddingId) {
+                const result = await deleteSupabaseGuests(supabaseWeddingId, resolvedIds, {
                     client: authenticatedDataClient ?? undefined,
                 });
-            if (refreshed.error || !refreshed.wedding) {
-                console.error('Could not refresh guests after bulk delete', refreshed.error);
-                setSaveError('Guests were deleted, but the guest list could not refresh. Please reload the page.');
-                setSaveErrorDetail(refreshed.error || 'No wedding data returned.');
-                setSelectedGuestIds([]);
-                return;
+                if (result.error) {
+                    setSaveError(`${result.error}${isAdminMode ? adminRlsHint : ''}`);
+                    setSaveErrorDetail(result.detail || result.error);
+                    return;
+                }
             }
 
+            const deletedIds = new Set([...guestIds, ...resolvedIds]);
+            for (const [sourceId, savedId] of guestAutosaveAliasesRef.current) {
+                if (deletedIds.has(savedId)) {
+                    deletedIds.add(sourceId);
+                    guestAutosaveAliasesRef.current.delete(sourceId);
+                }
+            }
+            for (const id of deletedIds) {
+                dirtyGuestIdsRef.current.delete(id);
+                guestAutosaveErrorsRef.current.delete(id);
+                guestAutosaveVersionsRef.current.delete(id);
+                savedGuestSnapshotsRef.current.delete(id);
+            }
             const currentWedding = weddingDataRef.current;
             const nextWedding = {
                 ...currentWedding,
-                rsvp: { ...currentWedding.rsvp, guests: normalizeWedding(refreshed.wedding).rsvp.guests },
+                rsvp: { ...currentWedding.rsvp, guests: currentWedding.rsvp.guests.filter((guest) => !deletedIds.has(guest.id)) },
             };
-            setWeddingData(nextWedding);
             weddingDataRef.current = nextWedding;
-            resetGuestSaveTracking(nextWedding.rsvp.guests);
+            setWeddingData(nextWedding);
+            setGuestSaveStateById((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !deletedIds.has(id))));
+            setSelectedGuestIds((current) => current.filter((id) => !deletedIds.has(id)));
+            setExpandedGuestId((current) => current && deletedIds.has(current) ? null : current);
+            setEditingGuestField((current) => current && deletedIds.has(current.guestId) ? null : current);
+            if (supabaseWeddingId) setGuestMessageHistoryVersion((version) => version + 1);
             syncDashboardDirtyState();
-            setSelectedGuestIds([]);
-            setExpandedGuestId(null);
-            setSaveStatus(`Deleted ${guestsToDelete.length} guest${guestsToDelete.length === 1 ? '' : 's'}`);
-            setSaveError('');
-            setSaveErrorDetail('');
-            return;
+            setSaveStatus(`Deleted ${label}`);
+            if (guestAutosaveErrorsRef.current.size === 0) {
+                setSaveError('');
+                setSaveErrorDetail('');
+            }
+        });
+        guestSaveQueueRef.current = deletion.catch(() => undefined);
+        try {
+            await deletion;
+        } catch (error) {
+            setSaveError('Could not delete the selected guests. Please retry.');
+            setSaveErrorDetail(error instanceof Error ? error.message : String(error));
+        } finally {
+            pendingGuestDeletionIds.current.clear();
+            setIsDeletingGuests(false);
         }
-
-        const deletedIds = new Set(guestsToDelete.map((guest) => guest.id));
-        updateWeddingData((current) => ({
-            ...current,
-            rsvp: {
-                ...current.rsvp,
-                guests: current.rsvp.guests.filter((guest) => !deletedIds.has(guest.id)),
-            },
-        }));
-        resetGuestSaveTracking(weddingDataRef.current.rsvp.guests);
-        syncDashboardDirtyState();
-        setSelectedGuestIds([]);
-        setExpandedGuestId((current) => current && deletedIds.has(current) ? null : current);
-        setSaveStatus(`Deleted ${guestsToDelete.length} guest${guestsToDelete.length === 1 ? '' : 's'}`);
     };
 
     const applyRevealAnimation = (option: (typeof revealAnimationOptions)[number]) => {
@@ -4105,106 +4022,80 @@ export default function Dashboard({
         window.location.href = '/login';
     };
 
+    const guestSaveStates = Object.values(guestSaveStateById);
+    const { complete: completeReplies, partial: partialReplies, noReply } = rsvpAnalytics.replyProgress;
+    const guestEntriesWithEvents = completeReplies + partialReplies + noReply;
+    const guestEntriesAwaitingReplies = partialReplies + noReply;
+    const pendingRsvpEvent = weddingData.events.find(({ id }) => id === pendingRsvpEventId);
+    const isSavingGuests = guestSaveStates.some(({ phase }) => phase === 'saving');
+    const isOnlySavingGuests = isSavingGuests
+        && guestSaveStates.every(({ phase }) => phase === 'saving' || phase === 'saved')
+        && getWeddingContentDraftSignature(weddingData) === savedWeddingContentSignatureRef.current;
+
     return (
         <main className="dashboard-page">
             <aside className="dashboard-sidebar">
-                <div>
-                    <p className="dashboard-eyebrow">{eyebrow}</p>
-                    <h1>{title}</h1>
-                    {user?.email && <p className="dashboard-auth-user">{user.email}</p>}
-                    <span className={`dashboard-live-status status-${websiteActivationState}`}>
-                        <WebsiteActivationIcon state={websiteActivationState} size={15} />
-                        {websiteActivationLabels[websiteActivationState]}
+                <div className="workspace-identity">
+                    <a className="workspace-brand" href={isAdminMode ? "/admin" : "/"}>Shaadi Nyota</a>
+                    {isAdminMode && <a className="workspace-breadcrumb" href="/admin">Weddings</a>}
+                    <h1>{weddingData.couple.displayName || title}</h1>
+                    <span className={'dashboard-live-status status-' + websiteActivationState}>
+                        <WebsiteActivationIcon state={websiteActivationState} size={14} /> {websiteActivationLabels[websiteActivationState]}
                     </span>
                 </div>
-                {authNotice && <p className="dashboard-auth-notice">{authNotice}</p>}
-                <div className="dashboard-draft-bar">
-                    <span className={hasUnsavedChanges ? 'unsaved' : 'saved'}>
-                        {hasUnsavedChanges ? 'Unsaved changes' : saveStatus || 'Draft ready'}
-                    </span>
-                    {saveError && <em>{saveError}</em>}
-                    {showTechnicalSaveDetail && <em className="technical-detail">Technical detail: {saveErrorDetail}</em>}
-                    <small className="dashboard-save-hint">Save an edited guest directly, or use Save All Changes for every unsaved guest and website update.</small>
-                    <button type="button" disabled={isSavingDashboard} onClick={handleResetDraft}>{discardUnsavedChangesLabel}</button>
-                    {isConfigured && <button type="button" onClick={handleLogout}>Logout</button>}
-                </div>
-                <div className="dashboard-mobile-section-nav">
-                    <label htmlFor="dashboard-mobile-section-select">Dashboard section</label>
-                    <div className="dashboard-mobile-section-control">
-                        <button
-                            type="button"
-                            className="dashboard-mobile-section-step"
-                            onClick={() => navigateToAdjacentDashboardTab(-1)}
-                            disabled={activeDashboardTabIndex === 0}
-                            aria-label="Previous dashboard section"
-                            title="Previous section"
-                        >
-                            <ChevronLeft size={20} strokeWidth={2} aria-hidden="true" />
-                        </button>
-                        <select
-                            id="dashboard-mobile-section-select"
-                            value={activeTab}
-                            onChange={(event) => navigateToDashboardTab(event.target.value as DashboardTab)}
-                            aria-describedby="dashboard-mobile-section-position"
-                        >
-                            {dashboardTabGroups.map((group) => (
-                                <optgroup label={group.label} key={group.label}>
-                                    {group.tabs.map((tab) => {
-                                        const isLockedTab = ((tab.id === 'guests' || tab.id === 'whatsapp') && !hasDashboardGuestAccess)
-                                            || ((tab.id === 'rsvp' || tab.id === 'rsvp-settings') && !hasDashboardRsvpAccess);
-
-                                        return (
-                                            <option value={tab.id} key={tab.id}>
-                                                {tab.label}{isLockedTab ? ' (Pro)' : ''}
-                                            </option>
-                                        );
-                                    })}
-                                </optgroup>
-                            ))}
-                        </select>
-                        <button
-                            type="button"
-                            className="dashboard-mobile-section-step"
-                            onClick={() => navigateToAdjacentDashboardTab(1)}
-                            disabled={activeDashboardTabIndex === dashboardTabs.length - 1}
-                            aria-label="Next dashboard section"
-                            title="Next section"
-                        >
-                            <ChevronRight size={20} strokeWidth={2} aria-hidden="true" />
-                        </button>
-                    </div>
-                    <p id="dashboard-mobile-section-position">
-                        {activeDashboardTab.groupLabel} · {activeDashboardTabIndex + 1} of {dashboardTabs.length}
-                    </p>
-                </div>
-                <nav className="dashboard-tabs" aria-label="Dashboard sections">
-                    {dashboardTabGroups.map((group) => (
-                        <div className="dashboard-tab-group" key={group.label}>
-                            <p className="dashboard-tab-group-label">{group.label}</p>
-                            {group.tabs.map((tab) => {
-                                const isLockedTab = ((tab.id === 'guests' || tab.id === 'whatsapp') && !hasDashboardGuestAccess)
-                                    || ((tab.id === 'rsvp' || tab.id === 'rsvp-settings') && !hasDashboardRsvpAccess);
-
-                                return (
-                                    <button
-                                        key={tab.id}
-                                        className={`${activeTab === tab.id ? 'active' : ''}${isLockedTab ? ' locked' : ''}`}
-                                        onClick={() => navigateToDashboardTab(tab.id)}
-                                        type="button"
-                                        aria-label={`${tab.label}${isLockedTab ? ', available on the Pro plan' : ''}`}
-                                        title={isLockedTab ? 'Available on the Pro plan' : undefined}
-                                    >
-                                        <span className="dashboard-tab-label">{tab.label}</span>
-                                        {isLockedTab && <LockKeyhole className="dashboard-tab-lock" size={16} strokeWidth={2} aria-hidden="true" />}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    ))}
+                <nav className="dashboard-tabs" aria-label="Wedding workspace">
+                    {dashboardTabGroups.map((group) => {
+                        const first = group.tabs[0].id;
+                        const isLocked = (first === 'guests' && !hasDashboardGuestAccess) || (first === 'rsvp' && !hasDashboardRsvpAccess);
+                        return (
+                            <button key={group.label} type="button" aria-label={group.label} className={activeDashboardGroup === group ? "active" : ""}
+                                aria-current={activeDashboardGroup === group ? "page" : undefined} onClick={() => navigateToDashboardTab(first)}>
+                                <group.icon size={18} strokeWidth={1.8} aria-hidden="true" />
+                                <span className="workspace-nav-label">{group.label}</span>
+                                {group.shortLabel && <span className="workspace-nav-short">{group.shortLabel}</span>}
+                                {isLocked && <LockKeyhole className="workspace-nav-lock" size={13} aria-label="Pro plan" />}
+                            </button>
+                        );
+                    })}
                 </nav>
+                {isConfigured && (
+                    <details className="workspace-account">
+                        <summary><Settings2 size={17} aria-hidden="true" /> Account</summary>
+                        {user?.email && <small>{user.email}</small>}
+                        <button type="button" onClick={openWorkspaceBilling}>Plan & billing</button>
+                        <button type="button" onClick={handleLogout}>Sign out</button>
+                    </details>
+                )}
             </aside>
 
             <section className="dashboard-content">
+                <header className="workspace-toolbar">
+                    <div className="workspace-save-status" data-state={hasUnsavedChanges ? "unsaved" : "saved"} role="status">
+                        {isSavingDashboard ? "Saving…" : isDeletingGuests ? "Deleting guests…" : isOnlySavingGuests ? "Saving guests…" : hasUnsavedChanges ? "Changes to save" : "Saved"}
+                        {saveStatus && !hasUnsavedChanges && !isDeletingGuests && <small>{saveStatus}</small>}
+                    </div>
+                    <div className="workspace-toolbar-actions">
+                        {hasUnsavedChanges && !isOnlySavingGuests && <button className="dashboard-primary-btn secondary" type="button" disabled={isSavingDashboard || isSavingGuests || isDeletingGuests} onClick={handleResetDraft}>{discardUnsavedChangesLabel}</button>}
+                        {(isWebsiteEditor || (hasUnsavedChanges && !isOnlySavingGuests)) && (
+                            <button className="dashboard-primary-btn" type="button" disabled={isSavingDashboard || isOnlySavingGuests || isDeletingGuests || !hasUnsavedChanges} onClick={handleSaveDraft}>{isSavingDashboard ? "Saving…" : "Save changes"}</button>
+                        )}
+                        {activeTab === "preview" ? (
+                            <button className="dashboard-primary-btn secondary" type="button" onClick={() => navigateToDashboardTab(returnFromPreview.current)}>Back to workspace</button>
+                        ) : (
+                            <button className="dashboard-primary-btn secondary" type="button" onClick={openDashboardPreview}>Preview website</button>
+                        )}
+                    </div>
+                </header>
+                {saveError && <div className="workspace-error" role="alert">{saveError}{showTechnicalSaveDetail && <details><summary>Technical details</summary>{saveErrorDetail}</details>}</div>}
+                {authNotice && !supabaseWeddingId && <p className="dashboard-auth-notice">{authNotice}</p>}
+                {activeDashboardGroup && activeDashboardGroup.tabs.length > 1 && (
+                    <nav className="workspace-subnav" aria-label={activeDashboardGroup.label + " sections"}>
+                        {activeDashboardGroup.tabs.map((tab) => (
+                            <button key={tab.id} type="button" aria-current={activeTab === tab.id ? "page" : undefined}
+                                onClick={() => navigateToDashboardTab(tab.id)}>{tab.label}</button>
+                        ))}
+                    </nav>
+                )}
                 {activeTab === 'overview' && (
                     <div className="dashboard-panel">
                         <div className="dashboard-panel-header dashboard-panel-header-row">
@@ -4212,57 +4103,28 @@ export default function Dashboard({
                                 <p className="dashboard-eyebrow">Overview</p>
                                 <h2>{weddingData.couple.displayName}</h2>
                             </div>
-                            <button className="dashboard-primary-btn" type="button" disabled={isSavingDashboard} onClick={handleSaveDraft}>
-                                {isSavingDashboard ? 'Saving...' : saveAllChangesLabel}
-                            </button>
+
                         </div>
-                        <WebsiteActivationBanner
-                            state={websiteActivationState}
-                            websiteUrl={weddingWebsiteUrl}
-                            onCopy={copyWeddingWebsiteUrl}
-                            onPreview={openDashboardPreview}
-                        />
-                        <div className="overview-grid">
-                            <ReadOnlyBadgeCard
-                                label="Plan"
-                                value={getPackageDisplayLabel(weddingData.wedding.packageType)}
-                                helperText={packageDetails[weddingData.wedding.packageType].summary}
-                            />
-                            <ReadOnlyBadgeCard
-                                label="Website status"
-                                value={websiteActivationLabels[websiteActivationState]}
-                                helperText={isWeddingWebsiteLive
-                                    ? 'Guests can open the public wedding link.'
-                                    : 'Your dashboard preview remains available while the public website is private.'}
-                            />
-                            <InfoBlock label="Payment" value={paymentStatusLabels[weddingData.wedding.paymentStatus]} />
-                        </div>
-                        <ManualPaymentCard
-                            packageType={weddingData.wedding.packageType}
-                            paymentStatus={weddingData.wedding.paymentStatus}
-                            whatsAppContext={paymentWhatsAppContext}
-                            onRequestVerification={handlePaymentVerificationRequest}
-                        />
-                        {showPlanUpgrade && <RsvpUpgradeCard whatsAppContext={paymentWhatsAppContext} />}
-                        <WebsiteUrlCard
-                            url={weddingWebsiteUrl}
-                            isLive={isWeddingWebsiteLive}
-                            onCopy={copyWeddingWebsiteUrl}
-                            onPreview={openDashboardPreview}
-                        />
-                        <div className="form-grid dashboard-shell-fields">
-                            <TextField
-                                label="Website address"
-                                value={weddingData.wedding.slug}
-                                error={validation.slug}
-                                onChange={(value) => updateWeddingShellField('slug', value.toLowerCase())}
-                            />
-                            <TextField
-                                label="Page title"
-                                value={weddingData.wedding.pageTitle}
-                                onChange={(value) => updateWeddingShellField('pageTitle', value)}
-                            />
-                        </div>
+                        <section className="workspace-overview">
+                            <div>
+                                <h3>{websiteActivationLabels[websiteActivationState]}</h3>
+                                <p>{websiteActivationDescriptions[websiteActivationState]}</p>
+                            </div>
+                            {isWeddingWebsiteLive ? (
+                                <div className="workspace-toolbar-actions"><a className="dashboard-primary-btn" href={weddingWebsiteUrl} target="_blank" rel="noreferrer">Open website</a>
+                                    <button className="dashboard-primary-btn secondary" type="button" onClick={copyWeddingWebsiteUrl}>Copy website link</button></div>
+                            ) : (
+                                <button className="dashboard-primary-btn" type="button" onClick={websiteActivationState === "unpaid" ? () => navigateToDashboardTab("opening-reveal") : openWorkspaceBilling}>
+                                    {websiteActivationState === "unpaid" ? "Continue editing" : "View plan & billing"}
+                                </button>
+                            )}
+                        </section>
+                        <details id="workspace-billing" className="workspace-fold" open={websiteActivationState === 'unpaid' || undefined}>
+                            <summary>Plan & billing <span>{getPackageDisplayLabel(weddingData.wedding.packageType)} · {paymentStatusLabels[weddingData.wedding.paymentStatus]}</span></summary>
+                            <ManualPaymentCard packageType={weddingData.wedding.packageType} paymentStatus={weddingData.wedding.paymentStatus}
+                                whatsAppContext={paymentWhatsAppContext} onRequestVerification={handlePaymentVerificationRequest} />
+                            {showPlanUpgrade && <RsvpUpgradeCard whatsAppContext={paymentWhatsAppContext} />}
+                        </details>
                         {validationCount > 0 && (
                             <div className="validation-summary" role="alert">
                                 <strong>{validationCount} validation warning{validationCount === 1 ? '' : 's'} need attention.</strong>
@@ -4274,11 +4136,34 @@ export default function Dashboard({
                                 )}
                             </div>
                         )}
-                        <p className="dashboard-note">
-                            {supabaseWeddingId
-                                ? 'Core wedding, event, guest, and RSVP data is saved securely.'
-                                : 'Development fallback mode is active because Supabase is not configured.'}
-                        </p>
+                    </div>
+                )}
+
+                {activeTab === 'link-preview' && (
+                    <div className="dashboard-panel link-preview-panel">
+                        <div className="dashboard-panel-header"><h2>Link preview</h2><p>Choose the image and text guests see when you share their personalized invitation link.</p></div>
+                        <div className="link-preview-layout">
+                            <section className="link-preview-fields" aria-label="Link card settings">
+                                <TextField label="Card title" value={weddingData.whatsapp.previewTitle} onChange={(value) => updateLinkPreview('previewTitle', value)} />
+                                <TextField label="Card description" value={weddingData.whatsapp.previewDescription} multiline rows={3} onChange={(value) => updateLinkPreview('previewDescription', value)} />
+                                <SectionBackgroundPicker label="Card image" value={weddingData.whatsapp.previewImageSrc} onChange={(src) => updateLinkPreview('previewImageSrc', src)}
+                                    uploadedMedia={weddingMedia} pendingRemovalIds={pendingWeddingMediaDeletionIds}
+                                    isMediaUploading={mediaUploadingSection === 'whatsapp'} isMediaLoading={isWeddingMediaLoading}
+                                    mediaSetupRequired={weddingMediaSetupRequired} mediaUploadDisabled={!supabaseWeddingId}
+                                    onUploadMedia={(file) => void uploadWeddingImage(file, 'whatsapp', (src) => updateLinkPreview('previewImageSrc', src))}
+                                    onDeleteMedia={(asset) => void removeWeddingMediaAsset(asset)} isMediaInUse={isWeddingMediaInUse} />
+                                {!weddingData.whatsapp.previewImageSrc && <p className="link-preview-note">Uses the opening image when one is set. Otherwise, the Shaadi Nyota logo appears.</p>}
+                            </section>
+                            <LinkSharePreview wedding={weddingData} />
+                        </div>
+                        <section className="link-preview-address" aria-labelledby="link-preview-address-heading">
+                            <h3 id="link-preview-address-heading">Website details</h3>
+                            <p>The address is part of every invitation link. Changing it after sharing can break existing links. The page title appears in the browser tab and is used if the card title is blank.</p>
+                            <div className="form-grid">
+                                <TextField label="Website address" value={weddingData.wedding.slug} error={validation.slug} onChange={(value) => updateWeddingShellField('slug', value.toLowerCase())} />
+                                <TextField label="Page title" value={weddingData.wedding.pageTitle} onChange={(value) => updateWeddingShellField('pageTitle', value)} />
+                            </div>
+                        </section>
                     </div>
                 )}
 
@@ -4289,9 +4174,7 @@ export default function Dashboard({
                                 <p className="dashboard-eyebrow">Opening Reveal</p>
                                 <h2>Edit the invite intro</h2>
                             </div>
-                            <button className="dashboard-primary-btn" type="button" disabled={isSavingDashboard} onClick={handleSaveDraft}>
-                                {isSavingDashboard ? 'Saving...' : saveAllChangesLabel}
-                            </button>
+
                         </div>
                         <p className="dashboard-note">
                             Opening Reveal controls the first animation and the optional image guests can see before the invitation content.
@@ -4391,9 +4274,7 @@ export default function Dashboard({
                                 <p className="dashboard-eyebrow">Our Story</p>
                                 <h2>Edit the couple story</h2>
                             </div>
-                            <button className="dashboard-primary-btn" type="button" disabled={isSavingDashboard} onClick={handleSaveDraft}>
-                                {isSavingDashboard ? 'Saving...' : saveAllChangesLabel}
-                            </button>
+
                         </div>
                         <p className="dashboard-note">
                             Our Story uses one shared data model across all templates.
@@ -4471,9 +4352,7 @@ export default function Dashboard({
                                 <p className="dashboard-eyebrow">Couple</p>
                                 <h2>Edit couple details</h2>
                             </div>
-                            <button className="dashboard-primary-btn" type="button" disabled={isSavingDashboard} onClick={handleSaveDraft}>
-                                {isSavingDashboard ? 'Saving...' : saveAllChangesLabel}
-                            </button>
+
                         </div>
                         <ToggleField
                             label="Couple section"
@@ -4500,9 +4379,7 @@ export default function Dashboard({
                                 <h2>Wedding events</h2>
                             </div>
                             <div className="dashboard-header-actions">
-                                <button className="dashboard-primary-btn secondary" type="button" disabled={isSavingDashboard} onClick={handleSaveDraft}>
-                                    {isSavingDashboard ? 'Saving...' : saveAllChangesLabel}
-                                </button>
+
                                 <button className="dashboard-primary-btn" type="button" onClick={addEvent}>Add event</button>
                             </div>
                         </div>
@@ -4552,9 +4429,9 @@ export default function Dashboard({
 
                                             <section className="event-settings-group">
                                                 <div className="event-settings-group-header">
-                                                    <span>Display</span>
-                                                    <p>Control text readability, placement, animation, and guest actions.</p>
+                                                    <span>Guest options</span>
                                                 </div>
+                                                <details className="workspace-fold"><summary>Appearance</summary>
                                                 <div className="event-editor-fields form-grid">
                                                     <SelectField
                                                         label="Text Style"
@@ -4578,6 +4455,7 @@ export default function Dashboard({
                                                         onChange={(value) => updateEvent(index, 'eventAnimationKey', value as WeddingEvent['eventAnimationKey'])}
                                                     />
                                                 </div>
+                                                </details>
                                                 <div className="event-toggle-grid">
                                                     <ToggleField
                                                         label="Add to Calendar button"
@@ -4626,174 +4504,135 @@ export default function Dashboard({
 
                 {activeTab === 'guests' && (hasDashboardGuestAccess ? (
                     <div className="dashboard-panel guest-list-panel invitation-management-panel">
-                        {dashboardWhatsAppBatch && dashboardWhatsApp.state && dashboardAccessToken && supabaseWeddingId && (
-                            <DashboardWhatsAppBatchDialog
-                                weddingId={supabaseWeddingId}
-                                token={dashboardAccessToken}
-                                guests={dashboardWhatsAppBatch.guests}
-                                messageType={dashboardWhatsAppBatch.messageType}
-                                state={dashboardWhatsApp.state}
-                                onChange={dashboardWhatsApp.setState}
-                                onClose={() => setDashboardWhatsAppBatch(null)}
-                            />
-                        )}
-                        {dashboardWhatsAppGuest && dashboardWhatsApp.state && dashboardAccessToken && supabaseWeddingId && (
-                            <DashboardWhatsAppDialog
-                                weddingId={supabaseWeddingId}
-                                token={dashboardAccessToken}
-                                guest={dashboardWhatsAppGuest}
-                                messageType={dashboardWhatsAppGuest.messageType}
-                                allowSending={dashboardWhatsAppGuest.messageType === 'invitation' || !getDashboardReminderIssue(dashboardWhatsAppGuest.id)}
-                                state={dashboardWhatsApp.state}
-                                onChange={dashboardWhatsApp.setState}
-                                onClose={() => setDashboardWhatsAppGuest(null)}
-                            />
-                        )}
+                        {guestBeingEdited && <GuestDetailsEditor guest={guestBeingEdited} onClose={() => setEditingGuestField(null)} onSave={saveGuestDetails} />}
                         <div className="dashboard-panel-header invitation-management-header">
-                            <p className="dashboard-eyebrow">Invitations</p>
-                            <h2>Manage wedding invitations</h2>
-                            <p>Send private links to named guests or share a reusable Open Invitation with a group.</p>
+                            <div>
+                                <h2>Guests &amp; Invitations</h2>
+                                {invitationManagementView === "individual" && <p>{guestSummary.totalGuests.toLocaleString()} guest entries · {guestSummary.totalPeople.toLocaleString()} people</p>}
+                            </div>
+                            {invitationManagementView === "individual" && (
+                                <div className="guest-header-actions">
+                                    {dashboardWhatsApp.state?.sendingEnabled === true && (
+                                        <button type="button" className="dashboard-primary-btn secondary"
+                                            disabled={dashboardWhatsApp.loading || isGuestMessageHistoryLoading}
+                                            onClick={() => {
+                                                dashboardWhatsApp.refresh();
+                                                setGuestMessageHistoryVersion((version) => version + 1);
+                                            }}>
+                                            <RefreshCw size={15} aria-hidden="true" />
+                                            {dashboardWhatsApp.loading || isGuestMessageHistoryLoading ? "Refreshing sharing history…" : "Refresh sharing history"}
+                                        </button>
+                                    )}
+                                    <button type="button" className="dashboard-primary-btn secondary guest-export-button" onClick={exportGuestsCsv}>Export CSV</button>
+                                    <div className="guest-add-actions" role="group" aria-label="Add guests">
+                                        <button type="button" className="dashboard-primary-btn secondary guest-import-toggle"
+                                            aria-expanded={isGuestImportOpen} aria-controls="guest-csv-import"
+                                            onClick={() => setIsGuestImportOpen((open) => !open)}>
+                                            Add guest via CSV
+                                        </button>
+                                        <button type="button" className="dashboard-primary-btn" disabled={cannotAddGuest} onClick={addGuest}>
+                                            <Plus size={17} aria-hidden="true" /> Add guest manually
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
                         </div>
-                        <div className="invitation-management-tabs" role="tablist" aria-label="Invitation type">
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={invitationManagementView === 'individual'}
-                                className={invitationManagementView === 'individual' ? 'active' : ''}
-                                onClick={() => selectInvitationManagementView('individual')}
-                            >
-                                <span>Individual Invitations</span>
-                                <small>Named guests and private links</small>
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={invitationManagementView === 'open'}
-                                className={invitationManagementView === 'open' ? 'active' : ''}
-                                onClick={() => selectInvitationManagementView('open')}
-                            >
-                                <span>Open Invitations</span>
-                                <small>Reusable links for groups</small>
-                            </button>
+                        <div className="invitation-management-navigation">
+                            <div className="invitation-management-tabs" role="tablist" aria-label="Invitation types">
+                                {invitationViews.map(({ id, title }, index) => (
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        key={id}
+                                        id={'invitations-tab-' + id}
+                                        aria-controls="invitations-view"
+                                        aria-selected={invitationManagementView === id}
+                                        tabIndex={invitationManagementView === id ? 0 : -1}
+                                        className={invitationManagementView === id ? 'active' : ''}
+                                        onClick={() => selectInvitationManagementView(id)}
+                                        onKeyDown={(event) => {
+                                            const last = invitationViews.length - 1;
+                                            const keyIndex = { ArrowLeft: (index + last) % (last + 1), ArrowRight: (index + 1) % (last + 1), Home: 0, End: last };
+                                            const target = keyIndex[event.key as keyof typeof keyIndex];
+                                            if (target === undefined) return;
+                                            event.preventDefault();
+                                            const nextView = invitationViews[target].id;
+                                            selectInvitationManagementView(nextView);
+                                            document.getElementById('invitations-tab-' + nextView)?.focus();
+                                        }}
+                                    >
+                                        {title}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
+                        <div role="tabpanel" id="invitations-view" aria-labelledby={'invitations-tab-' + invitationManagementView}>
                         {invitationManagementView === 'individual' ? (
                             <>
-                        <div className="dashboard-panel-header dashboard-panel-header-row invitation-view-header">
-                            <div>
-                                <p className="dashboard-eyebrow">Individual Invitations</p>
-                                <h3>Manage named guests and private links</h3>
-                            </div>
-                            <div className="dashboard-header-actions">
-                                {dashboardWhatsApp.state?.sendingEnabled && selectedGuestIds.length > 0 && (
-                                    <>
-                                        <button className="dashboard-primary-btn secondary" type="button" onClick={() => reviewDashboardWhatsAppBatch('invitation')}>
-                                            Send WhatsApp to selected ({selectedGuestIds.length})
-                                        </button>
-                                        <button className="dashboard-primary-btn secondary" type="button" onClick={() => reviewDashboardWhatsAppBatch('reminder')}>
-                                            Send WhatsApp reminders to selected ({selectedGuestIds.length})
-                                        </button>
-                                    </>
-                                )}
-                                {selectedGuestIds.length > 0 && (
-                                    <button className="dashboard-primary-btn secondary delete-selected-btn" type="button" onClick={deleteSelectedGuests}>
-                                        Delete selected ({selectedGuestIds.length})
-                                    </button>
-                                )}
-                                <button className="dashboard-primary-btn secondary" type="button" disabled={isSavingDashboard} onClick={handleSaveDraft}>
-                                    {isSavingDashboard ? 'Saving...' : saveAllChangesLabel}
-                                </button>
-                                <button
-                                    className="dashboard-primary-btn"
-                                    type="button"
-                                    disabled={cannotAddGuest}
-                                    title={cannotAddGuest ? 'Guest capacity reached' : undefined}
-                                    onClick={addGuest}
-                                >
-                                    Add guest
-                                </button>
-                            </div>
-                        </div>
-                        <div className="guest-summary-grid">
-                            <InfoBlock label="Guest Entries" value={`${guestSummary.totalGuests.toLocaleString()} / ${guestRecordLimit.toLocaleString()}`} />
-                            <InfoBlock label="Total People" value={`${guestSummary.totalPeople.toLocaleString()} / ${inviteeLimit.toLocaleString()}`} />
-                            <InfoBlock label="Unassigned Families" value={String(guestSummary.noEventGuests)} />
-                            <InfoBlock label="Missing phone" value={String(guestSummary.missingPhoneGuests)} />
-                        </div>
-                        <p className={`guest-capacity-note${cannotAddGuest ? ' limit-reached' : ''}`}>
-                            {cannotAddGuest
-                                ? 'Guest capacity reached. Remove an entry, reduce Family Size, or contact Shaadi Nyota for a higher limit.'
-                                : `${(guestRecordLimit - guestSummary.totalGuests).toLocaleString()} guest entries and ${(inviteeLimit - guestSummary.totalPeople).toLocaleString()} people remaining.`}
-                        </p>
-                        <div className="guest-csv-panel">
-                            <div className="guest-csv-panel-header">
-                                <div>
-                                    <h3>Guest list import</h3>
-                                    <p>Upload a CSV, review every issue, and import only after the file passes validation.</p>
+                        <section id="guest-csv-import" className="guest-csv-panel" aria-labelledby="guest-csv-import-heading" hidden={!isGuestImportOpen}>
+                            <h3 id="guest-csv-import-heading">Import your guest list</h3>
+                            <div className="guest-csv-steps">
+                                <div className="guest-csv-step">
+                                    <h4>1. Fill in the template</h4>
+                                    <p>Enter a name, phone number, and family size for each guest entry. Under each event, enter <strong>All</strong> for the whole group, a number for part of the group, or <strong>0</strong> when they’re not invited.</p>
+                                    <button className="dashboard-primary-btn secondary" type="button" onClick={downloadGuestCsvTemplate}>Download CSV template</button>
+                                </div>
+                                <div className="guest-csv-step">
+                                    <h4>2. Upload your file</h4>
+                                    <p>Save the completed template as a CSV file, up to 5 MB. We’ll check it before you import.</p>
+                                    <label className="csv-file-control">
+                                        <input aria-label="Choose CSV file" type="file" accept=".csv,text/csv" disabled={isGuestCsvAnalyzing || isGuestCsvImporting} onChange={handleGuestCsvImport} />
+                                    </label>
+                                    {selectedGuestCsvFile && <span className="csv-selected-file">{selectedGuestCsvFile.name}</span>}
                                 </div>
                             </div>
-                            <div className="guest-csv-toolbar">
-                                <button className="dashboard-primary-btn secondary" type="button" onClick={downloadGuestCsvTemplate}>
-                                    Download CSV Template
-                                </button>
-                                <button className="dashboard-primary-btn secondary" type="button" onClick={exportGuestsCsv}>
-                                    Export Guests
-                                </button>
-                            </div>
-                            <p className="guest-csv-helper">
-                                Required columns are guestName, phone, and familySize. Each event column accepts 0, All, or a whole number capped by Family Size. Maximum file size is 5 MB.
-                            </p>
-                            <div className="guest-csv-import-row">
+                            <details className="guest-csv-options">
+                                <summary>Import options{guestImportMode === 'replace' ? ' · Replace the list' : ' · Add new guests'}</summary>
                                 <label className="csv-mode-select">
-                                    <span>Import Mode</span>
-                                    <select
-                                        value={guestImportMode}
-                                        onChange={(event) => handleGuestImportModeChange(event.target.value as CsvImportMode)}
-                                        disabled={isGuestCsvAnalyzing || isGuestCsvImporting}
-                                    >
-                                        <option value="append">Append new guests</option>
-                                        <option value="replace">Replace existing guests</option>
+                                    <span>How to import</span>
+                                    <select value={guestImportMode} onChange={(event) => handleGuestImportModeChange(event.target.value as CsvImportMode)}
+                                        disabled={isGuestCsvAnalyzing || isGuestCsvImporting}>
+                                        <option value="append">Add new guests</option>
+                                        <option value="replace">Replace the guest list</option>
                                     </select>
                                 </label>
-                                <label className="csv-file-control">
-                                    <span>Choose CSV File</span>
-                                    <input
-                                        type="file"
-                                        accept=".csv,text/csv"
-                                        disabled={isGuestCsvAnalyzing || isGuestCsvImporting}
-                                        onChange={handleGuestCsvImport}
-                                    />
-                                </label>
-                                <button
-                                    className="dashboard-primary-btn secondary"
-                                    type="button"
+                                <p>Replacing the list removes guests missing from the file, along with their RSVPs.</p>
+                            </details>
+                            {isGuestCsvAnalyzing && <p className="csv-analysis-loading" role="status">Checking your CSV…</p>}
+                            {guestCsvAnalysis && !isGuestCsvAnalyzing && (
+                                <GuestCsvValidationPanel analysis={guestCsvAnalysis} mode={guestImportMode}
+                                    currentGuestCount={weddingData.rsvp.guests.length} onDownloadIssues={downloadGuestCsvIssues} />
+                            )}
+                            {selectedGuestCsvFile && <div className="guest-csv-import-row">
+                                <button className="dashboard-primary-btn secondary" type="button"
                                     disabled={!selectedGuestCsvFile || !guestCsvAnalysis || guestCsvAnalysis.issues.some((issue) => issue.level === 'error') || isGuestCsvAnalyzing || isGuestCsvImporting}
                                     onClick={() => {
                                         if (selectedGuestCsvFile) void importGuestCsvFile(selectedGuestCsvFile);
-                                    }}
-                                >
-                                    {isGuestCsvImporting
-                                        ? 'Importing...'
-                                        : guestImportMode === 'replace'
-                                            ? 'Replace validated guest list'
-                                            : 'Import validated guests'}
+                                    }}>
+                                    {isGuestCsvImporting ? 'Importing…' : guestImportMode === 'replace' ? 'Replace guest list' : 'Import guests'}
                                 </button>
-                                {selectedGuestCsvFile && <span className="csv-selected-file">{selectedGuestCsvFile.name}</span>}
-                            </div>
-                        </div>
-                            {isGuestCsvAnalyzing && (
-                                <div className="csv-analysis-loading" role="status" aria-live="polite">
-                                    Checking file structure, guest details, event assignments, and capacity...
-                                </div>
-                            )}
-                            {guestCsvAnalysis && !isGuestCsvAnalyzing && (
-                                <GuestCsvValidationPanel
-                                    analysis={guestCsvAnalysis}
-                                    mode={guestImportMode}
-                                    currentGuestCount={weddingData.rsvp.guests.length}
-                                    onDownloadIssues={downloadGuestCsvIssues}
-                                />
-                            )}
+                            </div>}
                             {guestCsvImportMessage && <div className="csv-import-success" role="status">{guestCsvImportMessage}</div>}
+                        </section>
+                        {selectedGuestIds.length > 0 && (
+                            <section className="guest-bulk-toolbar" aria-label="Selected guests">
+                                <strong aria-live="polite">{selectedGuestIds.length} selected</strong>
+                                <div>
+                                    <button type="button" className="dashboard-primary-btn secondary" onClick={() => setSelectedGuestIds([])}>Clear selection</button>
+                                    <button type="button" className="dashboard-primary-btn secondary guest-delete-selection" disabled={isDeletingGuests || isSavingDashboard || isGuestCsvImporting} onClick={deleteSelectedGuests}>Delete selected</button>
+                                </div>
+                            </section>
+                        )}
+                        {guestMessageHistoryError && (
+                            <p className="dashboard-note" role="alert">{guestMessageHistoryError}</p>
+                        )}
+                        {rsvpLoadFailed && !isRsvpLoading && (
+                            <div className="rsvp-load-error">
+                                <p role="alert">Could not load RSVP responses.</p>
+                                <button className="dashboard-primary-btn secondary" type="button" onClick={() => setRsvpLoadAttempt((attempt) => attempt + 1)}>Retry</button>
+                            </div>
+                        )}
+                        {cannotAddGuest && <p className="guest-capacity-note limit-reached">This wedding has reached its guest capacity.</p>}
                         {guestImportWarnings.length > 0 && (
                             <div className="csv-warning-box csv-import-failure" role="alert">
                                 <strong>Import could not be completed</strong>
@@ -4806,81 +4645,7 @@ export default function Dashboard({
                             </div>
                         )}
                         <div className="guest-filter-bar">
-                            <div className="guest-filter-header">
-                                <div>
-                                    <strong>Filter guest list</strong>
-                                    <span>
-                                        {filteredGuestRows.length.toLocaleString()} of {weddingData.rsvp.guests.length.toLocaleString()} guests
-                                    </span>
-                                </div>
-                                {activeGuestFilterCount > 0 && (
-                                    <button className="guest-filter-clear" type="button" onClick={clearGuestFilters}>
-                                        Clear filters ({activeGuestFilterCount})
-                                    </button>
-                                )}
-                            </div>
-                            <div className="guest-mobile-filter-actions">
-                                <label className="guest-mobile-search">
-                                    <span>Search guests</span>
-                                    <input
-                                        value={guestSearchQuery}
-                                        onChange={(event) => {
-                                            setGuestSearchQuery(event.target.value);
-                                            setGuestPage(1);
-                                        }}
-                                        placeholder="Name, phone, category, or RSVP"
-                                        type="search"
-                                    />
-                                </label>
-                                <div className="guest-mobile-quick-filters" aria-label="Quick guest filters">
-                                    <button
-                                        className={activeGuestFilterCount === 0 ? 'active' : ''}
-                                        type="button"
-                                        onClick={clearGuestFilters}
-                                    >
-                                        All
-                                    </button>
-                                    <button
-                                        className={guestWhatsAppFilter === 'invite-not-sent' ? 'active' : ''}
-                                        type="button"
-                                        onClick={() => {
-                                            setGuestWhatsAppFilter(guestWhatsAppFilter === 'invite-not-sent' ? 'all' : 'invite-not-sent');
-                                            setGuestPage(1);
-                                        }}
-                                    >
-                                        Not sent
-                                    </button>
-                                    <button
-                                        className={guestRsvpFilter === 'no-response' ? 'active' : ''}
-                                        type="button"
-                                        onClick={() => {
-                                            setGuestRsvpFilter(guestRsvpFilter === 'no-response' ? 'all' : 'no-response');
-                                            setGuestPage(1);
-                                        }}
-                                    >
-                                        No RSVP
-                                    </button>
-                                    <button
-                                        className={guestReadinessFilter === 'needs-attention' ? 'active' : ''}
-                                        type="button"
-                                        onClick={() => {
-                                            setGuestReadinessFilter(guestReadinessFilter === 'needs-attention' ? 'all' : 'needs-attention');
-                                            setGuestPage(1);
-                                        }}
-                                    >
-                                        Needs attention
-                                    </button>
-                                </div>
-                                <button
-                                    className="guest-filter-toggle"
-                                    type="button"
-                                    aria-expanded={areGuestFiltersOpen}
-                                    onClick={() => setAreGuestFiltersOpen((current) => !current)}
-                                >
-                                    {areGuestFiltersOpen ? 'Hide filters' : `More filters${activeGuestFilterCount ? ` (${activeGuestFilterCount})` : ''}`}
-                                </button>
-                            </div>
-                            <div className={`guest-filter-grid${areGuestFiltersOpen ? ' mobile-open' : ''}`}>
+                            <div className="guest-filter-grid workspace-guest-filter-grid" role="group" aria-label="Guest filters">
                                 <label className="guest-filter-field guest-filter-search">
                                     <span>Search</span>
                                     <input
@@ -4889,7 +4654,7 @@ export default function Dashboard({
                                             setGuestSearchQuery(event.target.value);
                                             setGuestPage(1);
                                         }}
-                                        placeholder="Guest, phone, category, or RSVP"
+                                        placeholder="Name or phone"
                                     />
                                 </label>
                                 <label className="guest-filter-field">
@@ -4911,7 +4676,7 @@ export default function Dashboard({
                                     </select>
                                 </label>
                                 <label className="guest-filter-field">
-                                    <span>WhatsApp</span>
+                                    <span>Send status</span>
                                     <select
                                         value={guestWhatsAppFilter}
                                         onChange={(event) => {
@@ -4919,25 +4684,33 @@ export default function Dashboard({
                                             setGuestPage(1);
                                         }}
                                     >
-                                        <option value="all">Any send status</option>
+                                        <option value="all">Any status</option>
                                         <option value="invite-not-sent">Invite not sent</option>
                                         <option value="invite-sent">Invite sent</option>
-                                        <option value="no-reminders">No reminder sent</option>
-                                        <option value="reminders-sent">Reminder sent</option>
+                                        <option value="needs-reminder">Invited, awaiting RSVP</option>
+                                        <option value="no-reminders">Invited, no reminders</option>
+                                        <option value="reminders-sent">At least one reminder</option>
+                                        <option value="multiple-reminders">Multiple reminders</option>
+                                        <optgroup label="WhatsApp delivery history">
+                                            <option value="delivered">Delivered</option>
+                                            <option value="read">Read</option>
+                                            <option value="failed">Delivery failed</option>
+                                        </optgroup>
                                     </select>
                                 </label>
                                 <label className="guest-filter-field">
-                                    <span>RSVP Progress</span>
+                                    <span>RSVP progress</span>
                                     <select
                                         value={guestRsvpFilter}
                                         onChange={(event) => {
                                             setGuestRsvpFilter(event.target.value as GuestRsvpFilter);
+                                            setPendingRsvpEventId('');
                                             setGuestPage(1);
                                         }}
                                     >
-                                        <option value="all">Any RSVP status</option>
+                                        <option value="all">Any progress</option>
                                         <option value="no-response">No response yet</option>
-                                        <option value="pending">Has pending responses</option>
+                                        <option value="pending">Awaiting reply</option>
                                         <option value="complete">All events answered</option>
                                         <option value="attending">Attending an event</option>
                                         <option value="maybe">Maybe for an event</option>
@@ -4945,7 +4718,7 @@ export default function Dashboard({
                                     </select>
                                 </label>
                                 <label className="guest-filter-field">
-                                    <span>Last RSVP Update</span>
+                                    <span>Last RSVP update</span>
                                     <select
                                         value={guestActivityFilter}
                                         onChange={(event) => {
@@ -4953,14 +4726,14 @@ export default function Dashboard({
                                             setGuestPage(1);
                                         }}
                                     >
-                                        <option value="all">Any update time</option>
+                                        <option value="all">Any time</option>
                                         <option value="never">Never submitted</option>
                                         <option value="last-7-days">Updated in last 7 days</option>
                                         <option value="older-than-7-days">Updated over 7 days ago</option>
                                     </select>
                                 </label>
                                 <label className="guest-filter-field">
-                                    <span>Guest Readiness</span>
+                                    <span>Readiness</span>
                                     <select
                                         value={guestReadinessFilter}
                                         onChange={(event) => {
@@ -4971,34 +4744,34 @@ export default function Dashboard({
                                         <option value="all">All guests</option>
                                         <option value="ready">Ready to invite</option>
                                         <option value="needs-attention">Needs attention</option>
-                                        <option value="invalid-phone">Missing or invalid phone</option>
-                                        <option value="no-events">No invited events</option>
-                                        <option value="missing-name">Missing guest name</option>
-                                        <option value="missing-category">Missing category</option>
                                         <option value="save-issue">Unsaved or save failed</option>
-                                        <option value="invalid-invitee-count">Invalid invitee count</option>
                                     </select>
                                 </label>
                             </div>
+                            {pendingRsvpEvent && (
+                                <div className="guest-filter-header">
+                                    <strong>Waiting for a reply to {pendingRsvpEvent.eventName}</strong>
+                                    <button className="guest-filter-clear" type="button" onClick={() => { setPendingRsvpEventId(''); setGuestPage(1); }}>Any event</button>
+                                </div>
+                            )}
+                            {activeGuestFilterCount > 0 && (
+                                <div className="guest-filter-header">
+                                    <div>
+                                        <span>
+                                            {filteredGuestRows.length.toLocaleString()} of {weddingData.rsvp.guests.length.toLocaleString()} guests
+                                        </span>
+                                    </div>
+                                    <button className="guest-filter-clear" type="button" onClick={clearGuestFilters}>
+                                        Clear filters ({activeGuestFilterCount})
+                                    </button>
+                                </div>
+                            )}
                         </div>
                         <div className="guest-mobile-list" aria-label="Guest list">
                             {paginatedGuestRows.map(({ guest, guestIndex }) => {
-                                const guestRsvpSummary = rsvpAnalytics.guestSummaryById.get(guest.id);
-                                const messageHistory = guestMessageHistoryByGuestId.get(guest.id) ?? [];
-                                const invitationHistory = messageHistory.filter((entry) => entry.messageType === 'invitation');
-                                const reminderHistory = messageHistory.filter((entry) => entry.messageType === 'reminder');
-                                const firstInvitation = invitationHistory[invitationHistory.length - 1];
-                                const dashboardInvite = dashboardInviteStatuses.get(guest.id);
-                                const hasSentInvitation = Boolean(firstInvitation) || isDashboardWhatsAppSent(dashboardInvite?.state);
-                                const inviteWhatsAppUrl = getGuestWhatsAppUrl(guest, 'invitation');
-                                const reminderWhatsAppUrl = getGuestWhatsAppUrl(guest, 'reminder');
-                                const primaryMessageType: GuestMessageType = hasSentInvitation ? 'reminder' : 'invitation';
-                                const primaryWhatsAppUrl = hasSentInvitation ? reminderWhatsAppUrl : inviteWhatsAppUrl;
-                                const isGuestMessageHistorySaving = guestMessageHistorySavingKey.startsWith(`${guest.id}:`);
                                 const isExpanded = expandedGuestId === guest.id;
-                                const activeEditField = editingGuestField?.guestId === guest.id ? editingGuestField.field : null;
+
                                 const guestDraftStatus = getGuestDraftStatus(guest);
-                                const invitationReadiness = getGuestInvitationReadiness(guest);
 
                                 return (
                                     <article className="guest-mobile-card" key={guest.id}>
@@ -5011,170 +4784,27 @@ export default function Dashboard({
                                                 onChange={() => toggleGuestSelection(guest.id)}
                                             />
                                             <div className="guest-mobile-card-name">
-                                                {activeEditField === 'guestName' ? (
-                                                    <input
-                                                        autoFocus
-                                                        className={validation.guests[guestIndex]?.guestName ? 'cell-error' : ''}
-                                                        value={guest.guestName}
-                                                        onChange={(event) => updateGuest(guestIndex, 'guestName', event.target.value)}
-                                                        placeholder="Guest / family"
-                                                    />
-                                                ) : (
-                                                    <strong>{guest.guestName || 'Unnamed guest'}</strong>
-                                                )}
-                                                <span>
-                                                    {guest.category.trim() || 'Uncategorized'}
-                                                    {' - '}
-                                                    {normalizeInvitedCount(guest.invitedCount)} {normalizeInvitedCount(guest.invitedCount) === 1 ? 'person' : 'people'}
-                                                </span>
-                                                {validation.guests[guestIndex]?.guestName && <em>{validation.guests[guestIndex]?.guestName}</em>}
-                                                <span className={`guest-save-status ${guestDraftStatus.tone}`} title={guestDraftStatus.title}>
-                                                    {guestDraftStatus.label}
-                                                </span>
-                                                {guestDraftStatus.tone === 'error' && guestDraftStatus.title && (
-                                                    <em className="guest-save-error">{guestDraftStatus.title}</em>
-                                                )}
-                                                {guest.sourceOpenInvitationId && (
-                                                    <span className="guest-source-status">Joined via Open Invitation</span>
-                                                )}
+                                                <strong>{guest.guestName || "Unnamed guest"}</strong>
+                                                {guestDraftStatus.tone !== 'saved' && <span className={"guest-save-status " + guestDraftStatus.tone}>{guestDraftStatus.label}</span>}
+                                                {guestDraftStatus.tone === "error" && <div className="guest-save-error"><em>{guestDraftStatus.title}</em><button type="button" onClick={() => void handleSaveGuest(guest.id)}>Retry save</button><button type="button" onClick={() => cancelGuestChanges(guest.id)}>Discard guest edits</button></div>}
                                             </div>
-                                            <button
-                                                className="guest-mobile-field-edit"
-                                                type="button"
-                                                aria-label={activeEditField === 'guestName' ? 'Finish editing guest name' : 'Edit guest name'}
-                                                title={activeEditField === 'guestName' ? 'Finish editing' : 'Edit guest name'}
-                                                onClick={() => {
-                                                    if (activeEditField === 'guestName') {
-                                                        void finishGuestEdit(guestIndex, guest.id, 'guestName');
-                                                        return;
-                                                    }
-                                                    setEditingGuestField({ guestId: guest.id, field: 'guestName' });
-                                                }}
-                                            >
-                                                {activeEditField === 'guestName' ? <Check aria-hidden="true" /> : <Pencil aria-hidden="true" />}
-                                            </button>
+                                            <GuestRowEditButton label="Edit guest" ariaLabel={`Edit ${guest.guestName || 'guest'}`} onClick={() => setEditingGuestField({ guestId: guest.id })} />
                                         </div>
-                                        {guestDraftStatus.tone === 'error' && (
-                                            <div className="guest-row-save-actions">
-                                                <button
-                                                    className="primary"
-                                                    type="button"
-                                                    onClick={() => void handleSaveGuest(guest.id)}
-                                                >
-                                                    Retry save
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => cancelGuestChanges(guest.id)}
-                                                >
-                                                    Cancel changes
-                                                </button>
-                                            </div>
-                                        )}
-
                                         <div className="guest-mobile-card-summary">
+                                            <GuestContactDetails guest={guest} />
                                             <div className="guest-mobile-editable-row">
-                                                <strong>Phone</strong>
-                                                <div className="guest-mobile-editable-value">
-                                                    {activeEditField === 'phone' ? (
-                                                        <input
-                                                            autoFocus
-                                                            className={validation.guests[guestIndex]?.phone ? 'cell-warning' : ''}
-                                                            value={guest.phone}
-                                                            onChange={(event) => updateGuest(guestIndex, 'phone', event.target.value)}
-                                                            placeholder="+91..."
-                                                            inputMode="tel"
-                                                            autoComplete="tel"
-                                                        />
-                                                    ) : (
-                                                        <span>{guest.phone.trim() || 'Missing phone'}</span>
-                                                    )}
-                                                    <button
-                                                        className="guest-mobile-field-edit"
-                                                        type="button"
-                                                        aria-label={activeEditField === 'phone' ? 'Finish editing phone' : 'Edit phone'}
-                                                        title={activeEditField === 'phone' ? 'Finish editing' : 'Edit phone'}
-                                                        onClick={() => {
-                                                            if (activeEditField === 'phone') {
-                                                                void finishGuestEdit(guestIndex, guest.id, 'phone');
-                                                                return;
-                                                            }
-                                                            setEditingGuestField({ guestId: guest.id, field: 'phone' });
-                                                        }}
-                                                    >
-                                                        {activeEditField === 'phone' ? <Check aria-hidden="true" /> : <Pencil aria-hidden="true" />}
-                                                    </button>
+                                                <div className="guest-row-edit-heading">
+                                                    <strong>Invited events</strong>
+                                                    <GuestRowEditButton label={isExpanded ? 'Done' : 'Edit events'} ariaLabel={isExpanded ? 'Close invited events editor' : 'Edit invited events'}
+                                                        expanded={isExpanded} onClick={() => setExpandedGuestId(isExpanded ? null : guest.id)} />
                                                 </div>
-                                                {validation.guests[guestIndex]?.phone && (
-                                                    <em className="guest-field-warning">
-                                                        {getGuestPhoneDraftWarning(validation.guests[guestIndex].phone)}
-                                                    </em>
-                                                )}
-                                            </div>
-                                            <div className="guest-mobile-editable-row">
-                                                <strong>Category</strong>
-                                                <div className="guest-mobile-editable-value">
-                                                    {activeEditField === 'category' ? (
-                                                        <input
-                                                            autoFocus
-                                                            value={guest.category}
-                                                            onChange={(event) => updateGuest(guestIndex, 'category', event.target.value)}
-                                                            placeholder="Category"
-                                                        />
-                                                    ) : (
-                                                        <span>{guest.category.trim() || 'Uncategorized'}</span>
-                                                    )}
-                                                    <button
-                                                        className="guest-mobile-field-edit"
-                                                        type="button"
-                                                        aria-label={activeEditField === 'category' ? 'Finish editing category' : 'Edit category'}
-                                                        title={activeEditField === 'category' ? 'Finish editing' : 'Edit category'}
-                                                        onClick={() => {
-                                                            if (activeEditField === 'category') {
-                                                                void finishGuestEdit(guestIndex, guest.id, 'category');
-                                                                return;
-                                                            }
-                                                            setEditingGuestField({ guestId: guest.id, field: 'category' });
-                                                        }}
-                                                    >
-                                                        {activeEditField === 'category' ? <Check aria-hidden="true" /> : <Pencil aria-hidden="true" />}
-                                                    </button>
-                                                </div>
-                                            </div>
-                                            <div className="guest-mobile-editable-row">
-                                                <strong>Family Size</strong>
-                                                <div className="guest-mobile-editable-value guest-mobile-select-value">
-                                                    <select
-                                                        aria-label="Family Size"
-                                                        value={normalizeInvitedCount(guest.invitedCount)}
-                                                        onChange={(event) => updateGuestFamilySize(guestIndex, Number(event.target.value))}
-                                                    >
-                                                        {Array.from({ length: MAX_GUEST_FAMILY_SIZE }, (_, optionIndex) => optionIndex + 1).map((size) => (
-                                                            <option key={size} value={size}>{size}</option>
-                                                        ))}
-                                                    </select>
-                                                </div>
-                                                {validation.guests[guestIndex]?.invitedCount && <em>{validation.guests[guestIndex]?.invitedCount}</em>}
-                                            </div>
-                                            <div className="guest-mobile-editable-row">
-                                                <strong>Invited Events</strong>
-                                                <div className="guest-mobile-editable-value">
+                                                <div className="guest-event-name-list">
                                                     <span>
                                                         {weddingData.events
                                                             .filter((event) => guest.invitedEventIds.includes(event.id))
-                                                            .map((event) => event.eventName)
-                                                            .join(', ') || 'No events selected'}
+                                                            .map((event) => event.eventName + " · " + guestEventCountLabel(guest, event.id))
+                                                            .join(", ") || "No events selected"}
                                                     </span>
-                                                    <button
-                                                        className="guest-mobile-field-edit"
-                                                        type="button"
-                                                        aria-label={isExpanded ? 'Close invited events editor' : 'Edit invited events'}
-                                                        title={isExpanded ? 'Close event editor' : 'Edit invited events'}
-                                                        aria-expanded={isExpanded}
-                                                        onClick={() => setExpandedGuestId(isExpanded ? null : guest.id)}
-                                                    >
-                                                        {isExpanded ? <Check aria-hidden="true" /> : <Pencil aria-hidden="true" />}
-                                                    </button>
                                                 </div>
                                             </div>
                                             {isExpanded && (
@@ -5221,121 +4851,19 @@ export default function Dashboard({
                                                     </div>
                                                 </div>
                                             )}
-                                            <div className="guest-mobile-rsvp-detail">
-                                                <strong>RSVP Summary</strong>
-                                                <div>
-                                                    {guestRsvpSummary?.eventStatuses.length ? (
-                                                        guestRsvpSummary.eventStatuses.map((item) => (
-                                                            <span key={item.eventId}>
-                                                                <span>{item.eventName}</span>
-                                                                <b>{item.label}</b>
-                                                            </span>
-                                                        ))
-                                                    ) : (
-                                                        <span><span>Status</span><b>No response yet</b></span>
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <span>
-                                                <strong>Invitation</strong>
-                                                {isGuestMessageHistoryLoading
-                                                    ? 'Loading...'
-                                                    : firstInvitation
-                                                        ? `Sent ${new Date(firstInvitation.sentAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
-                                                        : dashboardInvite ? dashboardWhatsAppLabel(dashboardInvite.state) : 'Not sent'}
-                                            </span>
-                                            <span>
-                                                <strong>Reminders</strong>
-                                                {isGuestMessageHistoryLoading
-                                                    ? 'Loading...'
-                                                    : getGuestReminderSummary(guest.id, reminderHistory)}
-                                            </span>
-                                            <span>
-                                                <strong>Last Updated</strong>
-                                                {guestRsvpSummary?.lastUpdated ? new Date(guestRsvpSummary.lastUpdated).toLocaleString() : 'Not submitted'}
-                                            </span>
-                                            <div className="guest-mobile-link-detail">
-                                                <strong>Invite Link</strong>
-                                                <code>{getGuestInviteUrl(guest)}</code>
-                                                <div>
-                                                    <button type="button" onClick={() => copyGuestInviteLink(guest)}>Copy link</button>
-                                                    <button type="button" onClick={() => previewGuestInvite(guest)}>Preview</button>
-                                                </div>
-                                            </div>
+                                            {renderGuestRsvpActivity(guest.id)}
                                         </div>
-
-                                        {primaryWhatsAppUrl ? (
-                                            <a
-                                                className="guest-mobile-whatsapp-action"
-                                                href={primaryWhatsAppUrl}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                            >
-                                                {primaryMessageType === 'invitation' ? 'Send Invite' : 'Send Reminder'}
-                                            </a>
-                                        ) : (
-                                            <button className="guest-mobile-whatsapp-action disabled" type="button" disabled>
-                                                {invitationReadiness.message || 'Complete guest details to send'}
-                                            </button>
-                                        )}
-                                        {dashboardWhatsAppAction(guest)}
-                                        <div className="guest-whatsapp-manual-actions">
-                                            <span>
-                                                {canRecordGuestMessageHistory(guest)
-                                                    ? 'Update send status manually'
-                                                    : invitationReadiness.message || 'Complete and save this guest to enable message tracking'}
-                                            </span>
-                                            <div>
-                                                <button
-                                                    type="button"
-                                                    disabled={isGuestMessageHistorySaving || !canRecordGuestMessageHistory(guest)}
-                                                    onClick={() => confirmGuestMessageSent(guest, 'invitation')}
-                                                >
-                                                    <CheckCircle2 aria-hidden="true" />
-                                                    Mark invite sent
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    disabled={isGuestMessageHistorySaving || !canRecordGuestMessageHistory(guest)}
-                                                    onClick={() => confirmGuestMessageSent(guest, 'reminder')}
-                                                >
-                                                    <CheckCircle2 aria-hidden="true" />
-                                                    Mark reminder sent
-                                                </button>
-                                            </div>
-                                        </div>
-
-
-
-                                        {messageHistory.length > 0 && (
-                                            <details className="guest-whatsapp-history">
-                                                <summary>Message history ({messageHistory.length})</summary>
-                                                <div>
-                                                    {messageHistory.map((entry) => (
-                                                        <span key={entry.id}>
-                                                            <span>
-                                                                <strong>{entry.messageType === 'invitation' ? 'Invitation' : 'Reminder'}</strong>
-                                                                <time dateTime={entry.sentAt}>{new Date(entry.sentAt).toLocaleString()}</time>
-                                                            </span>
-                                                            <button
-                                                                type="button"
-                                                                disabled={guestMessageHistorySavingKey === entry.id}
-                                                                onClick={() => removeGuestMessageRecord(entry)}
-                                                            >
-                                                                Remove
-                                                            </button>
-                                                        </span>
-                                                    ))}
-                                                </div>
-                                            </details>
-                                        )}
+                                        <section className="guest-mobile-invitation">
+                                            <h4>Invitation</h4>
+                                            {renderGuestInvitationActions(guest)}
+                                        </section>
                                     </article>
                                 );
                             })}
                             {filteredGuestRows.length === 0 && (
                                 <p className="dashboard-note">
                                     {weddingData.rsvp.guests.length === 0
-                                        ? 'No guests yet. Add guests manually or import CSV.'
+                                        ? 'No guests yet. Add a guest manually or upload a CSV.'
                                         : 'No guests match the current filters.'}
                                 </p>
                             )}
@@ -5344,330 +4872,74 @@ export default function Dashboard({
                             <table className="guest-table">
                                 <thead>
                                     <tr>
-                                        <th className="guest-select-column">
-                                            <input
-                                                aria-label="Select all guests on this page"
-                                                className="guest-select-checkbox"
-                                                type="checkbox"
-                                                checked={areAllVisibleGuestsSelected}
-                                                onChange={toggleAllVisibleGuests}
-                                            />
+                                        <th scope="col">
+                                            <div className="guest-column-heading">
+                                                <input
+                                                    aria-label="Select all guests on this page"
+                                                    className="guest-select-checkbox"
+                                                    type="checkbox"
+                                                    checked={areAllVisibleGuestsSelected}
+                                                    onChange={toggleAllVisibleGuests}
+                                                />
+                                                Guest Details
+                                            </div>
                                         </th>
-                                        <th>Guest Details</th>
-                                        <th>Invited Events</th>
-                                        <th>RSVP & Activity</th>
-                                        <th>Invitation Actions</th>
+                                        <th scope="col">Invited Events</th>
+                                        <th scope="col">RSVP &amp; Activity</th>
+                                        <th scope="col">Invitation</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {paginatedGuestRows.map(({ guest, guestIndex }) => {
-                                        const guestRsvpSummary = rsvpAnalytics.guestSummaryById.get(guest.id);
-                                        const messageHistory = guestMessageHistoryByGuestId.get(guest.id) ?? [];
-                                        const invitationHistory = messageHistory.filter((entry) => entry.messageType === 'invitation');
-                                        const reminderHistory = messageHistory.filter((entry) => entry.messageType === 'reminder');
-                                        const firstInvitation = invitationHistory[invitationHistory.length - 1];
-                                        const dashboardInvite = dashboardInviteStatuses.get(guest.id);
-                                        const hasSentInvitation = Boolean(firstInvitation) || isDashboardWhatsAppSent(dashboardInvite?.state);
-                                        const isGuestMessageHistorySaving = guestMessageHistorySavingKey.startsWith(`${guest.id}:`);
-                                        const inviteWhatsAppUrl = getGuestWhatsAppUrl(guest, 'invitation');
-                                        const reminderWhatsAppUrl = getGuestWhatsAppUrl(guest, 'reminder');
                                         const guestDraftStatus = getGuestDraftStatus(guest);
-                                        const activeEditField = editingGuestField?.guestId === guest.id ? editingGuestField.field : null;
-                                        const invitationReadiness = getGuestInvitationReadiness(guest);
+
 
                                         return (
                                             <Fragment key={guest.id}>
-                                                <tr className="guest-roster-row">
-                                                    <td className="guest-select-column">
-                                                        <input
-                                                            aria-label={`Select ${guest.guestName || 'guest'}`}
-                                                            className="guest-select-checkbox"
-                                                            type="checkbox"
-                                                            checked={selectedGuestIds.includes(guest.id)}
-                                                            onChange={() => toggleGuestSelection(guest.id)}
-                                                        />
-                                                    </td>
-                                                    <td className="guest-identity-cell">
-                                                        <div className="guest-desktop-editable-value guest-desktop-name-value">
-                                                            {activeEditField === 'guestName' ? (
-                                                                <input
-                                                                    autoFocus
-                                                                    className={validation.guests[guestIndex]?.guestName ? 'cell-error' : ''}
-                                                                    value={guest.guestName}
-                                                                    onChange={(event) => updateGuest(guestIndex, 'guestName', event.target.value)}
-                                                                    onKeyDown={(event) => {
-                                                                        if (event.key === 'Enter') void finishGuestEdit(guestIndex, guest.id, 'guestName');
-                                                                    }}
-                                                                    placeholder="Guest / family"
-                                                                />
-                                                            ) : (
-                                                                <strong>{guest.guestName || 'Unnamed guest'}</strong>
-                                                            )}
-                                                            <button
-                                                                className="guest-desktop-field-edit"
-                                                                type="button"
-                                                                aria-label={activeEditField === 'guestName' ? 'Save guest name' : 'Edit guest name'}
-                                                                title={activeEditField === 'guestName' ? 'Save guest name' : 'Edit guest name'}
-                                                                onClick={() => {
-                                                                    if (activeEditField === 'guestName') {
-                                                                        void finishGuestEdit(guestIndex, guest.id, 'guestName');
-                                                                        return;
-                                                                    }
-                                                                    setEditingGuestField({ guestId: guest.id, field: 'guestName' });
-                                                                }}
-                                                            >
-                                                                {activeEditField === 'guestName' ? <Check aria-hidden="true" /> : <Pencil aria-hidden="true" />}
-                                                            </button>
-                                                        </div>
-                                                        {validation.guests[guestIndex]?.guestName && <em>{validation.guests[guestIndex]?.guestName}</em>}
-                                                        <span className={`guest-save-status ${guestDraftStatus.tone}`} title={guestDraftStatus.title}>
-                                                            {guestDraftStatus.label}
-                                                        </span>
-                                                        {guestDraftStatus.tone === 'error' && guestDraftStatus.title && (
-                                                            <em className="guest-save-error">{guestDraftStatus.title}</em>
-                                                        )}
-                                                        {guest.sourceOpenInvitationId && (
-                                                            <span className="guest-source-status">Joined via Open Invitation</span>
-                                                        )}
-                                                        <div className="guest-identity-grid">
-                                                            <div className="guest-compact-field">
-                                                                <span>Phone</span>
-                                                                <div className="guest-desktop-editable-value">
-                                                                    {activeEditField === 'phone' ? (
-                                                                        <input
-                                                                            autoFocus
-                                                                            className={validation.guests[guestIndex]?.phone ? 'cell-warning' : ''}
-                                                                            value={guest.phone}
-                                                                            onChange={(event) => updateGuest(guestIndex, 'phone', event.target.value)}
-                                                                            onKeyDown={(event) => {
-                                                                                if (event.key === 'Enter') void finishGuestEdit(guestIndex, guest.id, 'phone');
-                                                                            }}
-                                                                            placeholder="+91..."
-                                                                            inputMode="tel"
-                                                                            autoComplete="tel"
-                                                                        />
-                                                                    ) : (
-                                                                        <span>{guest.phone.trim() || 'Missing phone'}</span>
-                                                                    )}
-                                                                    <button
-                                                                        className="guest-desktop-field-edit"
-                                                                        type="button"
-                                                                        aria-label={activeEditField === 'phone' ? 'Save phone number' : 'Edit phone number'}
-                                                                        title={activeEditField === 'phone' ? 'Save phone number' : 'Edit phone number'}
-                                                                        onClick={() => {
-                                                                            if (activeEditField === 'phone') {
-                                                                                void finishGuestEdit(guestIndex, guest.id, 'phone');
-                                                                                return;
-                                                                            }
-                                                                            setEditingGuestField({ guestId: guest.id, field: 'phone' });
-                                                                        }}
-                                                                    >
-                                                                        {activeEditField === 'phone' ? <Check aria-hidden="true" /> : <Pencil aria-hidden="true" />}
-                                                                    </button>
-                                                                </div>
-                                                                {validation.guests[guestIndex]?.phone && (
-                                                                    <em className="guest-field-warning">
-                                                                        {getGuestPhoneDraftWarning(validation.guests[guestIndex].phone)}
-                                                                    </em>
-                                                                )}
+                                                {renderGuestInvitationActions(guest, (sharing, activity) => <>
+                                                    <tr className="guest-roster-row">
+                                                        <td className="guest-identity-cell">
+                                                            <div className="guest-identity-heading guest-row-edit-heading">
+                                                                <input aria-label={"Select " + (guest.guestName || "guest")} className="guest-select-checkbox" type="checkbox"
+                                                                    checked={selectedGuestIds.includes(guest.id)} onChange={() => toggleGuestSelection(guest.id)} />
+                                                                <strong>{guest.guestName || "Unnamed guest"}</strong>
+                                                                <GuestRowEditButton label="Edit guest" ariaLabel={`Edit ${guest.guestName || 'guest'}`} onClick={() => setEditingGuestField({ guestId: guest.id })} />
                                                             </div>
-                                                            <div className="guest-compact-field">
-                                                                <span>Category</span>
-                                                                <div className="guest-desktop-editable-value">
-                                                                    {activeEditField === 'category' ? (
-                                                                        <input
-                                                                            autoFocus
-                                                                            value={guest.category}
-                                                                            onChange={(event) => updateGuest(guestIndex, 'category', event.target.value)}
-                                                                            onKeyDown={(event) => {
-                                                                                if (event.key === 'Enter') void finishGuestEdit(guestIndex, guest.id, 'category');
-                                                                            }}
-                                                                            placeholder="Category"
-                                                                        />
-                                                                    ) : (
-                                                                        <span>{guest.category.trim() || 'Uncategorized'}</span>
-                                                                    )}
-                                                                    <button
-                                                                        className="guest-desktop-field-edit"
-                                                                        type="button"
-                                                                        aria-label={activeEditField === 'category' ? 'Save category' : 'Edit category'}
-                                                                        title={activeEditField === 'category' ? 'Save category' : 'Edit category'}
-                                                                        onClick={() => {
-                                                                            if (activeEditField === 'category') {
-                                                                                void finishGuestEdit(guestIndex, guest.id, 'category');
-                                                                                return;
-                                                                            }
-                                                                            setEditingGuestField({ guestId: guest.id, field: 'category' });
-                                                                        }}
-                                                                    >
-                                                                        {activeEditField === 'category' ? <Check aria-hidden="true" /> : <Pencil aria-hidden="true" />}
-                                                                    </button>
-                                                                </div>
+                                                            <GuestContactDetails guest={guest} />
+                                                            {guestDraftStatus.tone !== 'saved' && <span className={"guest-save-status " + guestDraftStatus.tone}>{guestDraftStatus.label}</span>}
+                                                            {guestDraftStatus.tone === "error" && <div className="guest-save-error"><em>{guestDraftStatus.title}</em><button type="button" onClick={() => void handleSaveGuest(guest.id)}>Retry save</button><button type="button" onClick={() => cancelGuestChanges(guest.id)}>Discard guest edits</button></div>}
+                                                            {guest.sourceOpenInvitationId && <span className="guest-source-status">Joined via group invitation</span>}
+                                                        </td>
+                                                        <td className="guest-events-cell">
+                                                            <div className="guest-row-edit-heading">
+                                                                <span className="guest-event-total">{guest.invitedEventIds.length === 0 ? 'No events' : `${guest.invitedEventIds.length} ${guest.invitedEventIds.length === 1 ? 'event' : 'events'}`}</span>
+                                                                <GuestRowEditButton label={expandedGuestId === guest.id ? 'Done' : 'Edit events'}
+                                                                    ariaLabel={expandedGuestId === guest.id ? 'Close invited events editor' : 'Edit invited events'} expanded={expandedGuestId === guest.id}
+                                                                    onClick={() => setExpandedGuestId(expandedGuestId === guest.id ? null : guest.id)} />
                                                             </div>
-                                                        </div>
-                                                        <label className="guest-family-size-field">
-                                                            <span>Family Size</span>
-                                                            <select
-                                                                aria-label={`Family Size for ${guest.guestName || 'guest'}`}
-                                                                className={validation.guests[guestIndex]?.invitedCount ? 'cell-error' : ''}
-                                                                value={normalizeInvitedCount(guest.invitedCount)}
-                                                                onChange={(event) => updateGuestFamilySize(guestIndex, Number(event.target.value))}
-                                                            >
-                                                                {Array.from({ length: MAX_GUEST_FAMILY_SIZE }, (_, optionIndex) => optionIndex + 1).map((size) => (
-                                                                    <option key={size} value={size}>{size}</option>
-                                                                ))}
-                                                            </select>
-                                                        </label>
-                                                        {validation.guests[guestIndex]?.invitedCount && <em>{validation.guests[guestIndex]?.invitedCount}</em>}
-                                                        {guestDraftStatus.tone === 'error' && (
-                                                            <div className="guest-row-save-actions">
-                                                                <button
-                                                                    className="primary"
-                                                                    type="button"
-                                                                    onClick={() => void handleSaveGuest(guest.id)}
-                                                                >
-                                                                    Retry save
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => cancelGuestChanges(guest.id)}
-                                                                >
-                                                                    Cancel changes
-                                                                </button>
+                                                            <div className="guest-event-name-list">
+                                                                {weddingData.events
+                                                                    .filter((event) => guest.invitedEventIds.includes(event.id))
+                                                                    .map((event) => <span key={event.id}>{event.eventName}<small>{guestEventCountLabel(guest, event.id)}</small></span>)}
                                                             </div>
-                                                        )}
-                                                    </td>
-                                                    <td className="guest-events-cell">
-                                                        <button
-                                                            className="guest-events-toggle"
-                                                            type="button"
-                                                            onClick={() => setExpandedGuestId(expandedGuestId === guest.id ? null : guest.id)}
-                                                        >
-                                                            {guest.invitedEventIds.length} selected
-                                                        </button>
-                                                        <div className="guest-event-name-list">
-                                                            {weddingData.events
-                                                                .filter((event) => guest.invitedEventIds.includes(event.id))
-                                                                .map((event) => <span key={event.id}>{event.eventName}</span>)}
-                                                        </div>
-                                                        {validation.guests[guestIndex]?.invitedEventIds && <em>{validation.guests[guestIndex]?.invitedEventIds}</em>}
-                                                    </td>
-                                                    <td className="guest-rsvp-activity-cell">
-                                                        <div className="guest-rsvp-events">
-                                                            {guestRsvpSummary?.eventStatuses.length ? (
-                                                                guestRsvpSummary.eventStatuses.map((item) => (
-                                                                    <span key={item.eventId}>{item.eventName}: {item.label}</span>
-                                                                ))
-                                                            ) : (
-                                                                <span>No events selected</span>
-                                                            )}
-                                                        </div>
-                                                        <p>
-                                                            <strong>Last updated</strong>
-                                                            {guestRsvpSummary?.lastUpdated ? new Date(guestRsvpSummary.lastUpdated).toLocaleString() : 'Not submitted'}
-                                                        </p>
-                                                    </td>
-                                                    <td className="guest-invitation-actions-cell">
-                                                        <div className="guest-invite-link-block">
-                                                            <code>{getGuestInviteUrl(guest)}</code>
-                                                            <div className="guest-link-actions compact">
-                                                                <button type="button" onClick={() => copyGuestInviteLink(guest)}>Copy</button>
-                                                                <button type="button" onClick={() => previewGuestInvite(guest)}>Preview</button>
-                                                            </div>
-                                                        </div>
-                                                        {inviteWhatsAppUrl ? (
-                                                            <>
-                                                                <div className="guest-whatsapp-status">
-                                                                    <span>
-                                                                        <strong>Invitation</strong>
-                                                                        {isGuestMessageHistoryLoading
-                                                                            ? 'Loading...'
-                                                                            : firstInvitation
-                                                                                ? `Sent ${new Date(firstInvitation.sentAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
-                                                                                : dashboardInvite ? dashboardWhatsAppLabel(dashboardInvite.state) : 'Not sent'}
-                                                                    </span>
-                                                                    <span>
-                                                                        <strong>Reminders</strong>
-                                                                        {isGuestMessageHistoryLoading
-                                                                            ? 'Loading...'
-                                                                            : getGuestReminderSummary(guest.id, reminderHistory)}
-                                                                    </span>
-                                                                </div>
-                                                                <div className="guest-link-actions compact guest-whatsapp-actions">
-                                                                    <a
-                                                                        href={inviteWhatsAppUrl}
-                                                                        target="_blank"
-                                                                        rel="noreferrer"
-                                                                    >
-                                                                        {hasSentInvitation ? 'Resend Invite' : 'Send Invite'}
-                                                                    </a>
-                                                                    <a
-                                                                        href={reminderWhatsAppUrl}
-                                                                        target="_blank"
-                                                                        rel="noreferrer"
-                                                                    >
-                                                                        Send Reminder
-                                                                    </a>
-                                                                </div>
-                                                                {dashboardWhatsAppAction(guest)}
-                                                                {messageHistory.length > 0 && (
-                                                                    <details className="guest-whatsapp-history">
-                                                                        <summary>History ({messageHistory.length})</summary>
-                                                                        <div>
-                                                                            {messageHistory.map((entry) => (
-                                                                                <span key={entry.id}>
-                                                                                    <span>
-                                                                                        <strong>{entry.messageType === 'invitation' ? 'Invitation' : 'Reminder'}</strong>
-                                                                                        <time dateTime={entry.sentAt}>{new Date(entry.sentAt).toLocaleString()}</time>
-                                                                                    </span>
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        disabled={guestMessageHistorySavingKey === entry.id}
-                                                                                        onClick={() => removeGuestMessageRecord(entry)}
-                                                                                    >
-                                                                                        Remove
-                                                                                    </button>
-                                                                                </span>
-                                                                            ))}
-                                                                        </div>
-                                                                    </details>
-                                                                )}
-                                                            </>
-                                                        ) : (
-                                                            <button className="guest-missing-phone-btn" type="button" disabled>
-                                                                {invitationReadiness.message || 'Complete guest details'}
-                                                            </button>
-                                                        )}
-                                                        <div className="guest-whatsapp-manual-actions">
-                                                            <span>
-                                                                {canRecordGuestMessageHistory(guest)
-                                                                    ? 'Update send status manually'
-                                                                    : invitationReadiness.message || 'Complete and save this guest to enable message tracking'}
-                                                            </span>
-                                                            <div>
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={isGuestMessageHistorySaving || !canRecordGuestMessageHistory(guest)}
-                                                                    onClick={() => confirmGuestMessageSent(guest, 'invitation')}
-                                                                >
-                                                                    <CheckCircle2 aria-hidden="true" />
-                                                                    Mark invite sent
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={isGuestMessageHistorySaving || !canRecordGuestMessageHistory(guest)}
-                                                                    onClick={() => confirmGuestMessageSent(guest, 'reminder')}
-                                                                >
-                                                                    <CheckCircle2 aria-hidden="true" />
-                                                                    Mark reminder sent
-                                                                </button>
-                                                            </div>
-                                                        </div>
-                                                    </td>
-                                                </tr>
+                                                            {validation.guests[guestIndex]?.invitedEventIds && <em>{validation.guests[guestIndex]?.invitedEventIds}</em>}
+                                                        </td>
+                                                        <td className="guest-rsvp-activity-cell">
+                                                            {renderGuestRsvpActivity(guest.id)}
+                                                        </td>
+                                                        <td className="guest-invitation-actions-cell">
+                                                            {sharing}
+                                                        </td>
+                                                    </tr>
+                                                    <tr className="guest-roster-activity-row">
+                                                        <td colSpan={4}>
+                                                            <section aria-label={`Send activity for ${guest.guestName || 'guest'}`}>{activity}</section>
+                                                        </td>
+                                                    </tr>
+                                                </>)}
                                                 {expandedGuestId === guest.id && (
                                                     <tr className="guest-events-row" key={`${guest.id}-events`}>
-                                                        <td colSpan={5}>
+                                                        <td colSpan={4}>
                                                             <div className="guest-event-options compact">
                                                                 {weddingData.events.map((event) => (
                                                                     <label key={event.id} className="guest-event-count-option">
@@ -5715,7 +4987,7 @@ export default function Dashboard({
                             {filteredGuestRows.length === 0 && (
                                 <p className="dashboard-note">
                                     {weddingData.rsvp.guests.length === 0
-                                        ? 'No guests yet. Add guests manually or import CSV.'
+                                        ? 'No guests yet. Add a guest manually or upload a CSV.'
                                         : 'No guests match the current filters.'}
                                 </p>
                             )}
@@ -5765,243 +5037,12 @@ export default function Dashboard({
                                 dataClient={authenticatedDataClient ?? undefined}
                             />
                         )}
+                        </div>
                     </div>
                 ) : (
                     <RsvpPlanLockedPanel title="Invitations are locked" whatsAppContext={paymentWhatsAppContext} />
                 ))}
 
-                {activeTab === 'whatsapp' && (hasDashboardGuestAccess ? (
-                    <div className="dashboard-panel whatsapp-settings-panel">
-                        <div className="dashboard-panel-header dashboard-panel-header-row">
-                            <div>
-                                <p className="dashboard-eyebrow">WhatsApp Message</p>
-                                <h2>Configure messages and link preview</h2>
-                            </div>
-                            <button className="dashboard-primary-btn" type="button" disabled={isSavingDashboard} onClick={handleSaveDraft}>
-                                {isSavingDashboard ? 'Saving...' : saveAllChangesLabel}
-                            </button>
-                        </div>
-
-                        <div className="whatsapp-message-layout">
-                            <section className="whatsapp-message-composer" aria-labelledby="whatsapp-message-label">
-                                <div className="whatsapp-message-mode" role="group" aria-label="WhatsApp message type">
-                                    <button
-                                        className={whatsAppMessageMode === 'invitation' ? 'active' : ''}
-                                        type="button"
-                                        onClick={() => setWhatsAppMessageMode('invitation')}
-                                    >
-                                        Invite Message
-                                    </button>
-                                    <button
-                                        className={whatsAppMessageMode === 'reminder' ? 'active' : ''}
-                                        type="button"
-                                        onClick={() => setWhatsAppMessageMode('reminder')}
-                                    >
-                                        Reminder Message
-                                    </button>
-                                </div>
-                                <label className="dashboard-field">
-                                    <span id="whatsapp-message-label">
-                                        {whatsAppMessageMode === 'invitation'
-                                            ? 'Message sent with Send Invite'
-                                            : 'Message sent with Send Reminder'}
-                                    </span>
-                                    <textarea
-                                        key={whatsAppMessageMode}
-                                        ref={whatsappMessageTextareaRef}
-                                        value={activeWhatsAppMessage}
-                                        rows={11}
-                                        onChange={(event) => updateWhatsAppMessage(event.target.value)}
-                                    />
-                                </label>
-
-                                <div className="whatsapp-message-tools">
-                                    <div>
-                                        <span className="whatsapp-message-tools-label">Insert guest details</span>
-                                        <div className="whatsapp-message-chip-row">
-                                            {whatsAppInviteVariables.map((variable) => (
-                                                <button
-                                                    className="whatsapp-message-chip"
-                                                    type="button"
-                                                    key={variable.token}
-                                                    title={`Insert ${variable.label}`}
-                                                    onClick={() => insertWhatsAppMessageContent(variable.token)}
-                                                >
-                                                    {variable.token}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                    <div>
-                                        <span className="whatsapp-message-tools-label">Insert emoji</span>
-                                        <div className="whatsapp-message-chip-row">
-                                            {whatsAppInviteEmojis.map((emoji) => (
-                                                <button
-                                                    className="whatsapp-emoji-button"
-                                                    type="button"
-                                                    key={emoji}
-                                                    aria-label={`Insert ${emoji}`}
-                                                    onClick={() => insertWhatsAppMessageContent(emoji)}
-                                                >
-                                                    {emoji}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <button
-                                    className="dashboard-primary-btn secondary whatsapp-reset-button"
-                                    type="button"
-                                    onClick={() => updateWhatsAppMessage(
-                                        whatsAppMessageMode === 'invitation'
-                                            ? defaultWhatsAppInviteMessage
-                                            : defaultWhatsAppReminderMessage
-                                    )}
-                                >
-                                    Restore default {whatsAppMessageMode === 'invitation' ? 'invite' : 'reminder'} message
-                                </button>
-                            </section>
-
-                            <aside className="whatsapp-message-preview" aria-label="WhatsApp message preview">
-                                <span>{whatsAppMessageMode === 'invitation' ? 'Invite preview' : 'Reminder preview'}</span>
-                                <div className="whatsapp-message-bubble">{whatsAppPreviewMessage}</div>
-                            </aside>
-                        </div>
-
-                        <section className="whatsapp-link-preview-section" aria-labelledby="whatsapp-link-preview-title">
-                            <div className="whatsapp-link-preview-header">
-                                <div>
-                                    <h3 id="whatsapp-link-preview-title">Invitation link preview</h3>
-                                    <p>Choose the image and copy shown when a personalized invitation link is shared.</p>
-                                </div>
-                            </div>
-                            <div className="whatsapp-link-preview-layout">
-                                <div className="whatsapp-link-preview-editor">
-                                    <label className="dashboard-field">
-                                        <span>Preview Title</span>
-                                        <input
-                                            value={weddingData.whatsapp.previewTitle}
-                                            maxLength={90}
-                                            onChange={(event) => updateWhatsAppSetting('previewTitle', event.target.value)}
-                                            placeholder={getDefaultWhatsAppPreviewTitle(weddingData.couple.displayName)}
-                                        />
-                                    </label>
-                                    <label className="dashboard-field">
-                                        <span>Preview Description</span>
-                                        <textarea
-                                            value={weddingData.whatsapp.previewDescription}
-                                            maxLength={200}
-                                            rows={4}
-                                            onChange={(event) => updateWhatsAppSetting('previewDescription', event.target.value)}
-                                            placeholder={getDefaultWhatsAppPreviewDescription(weddingData.couple.displayName)}
-                                        />
-                                    </label>
-                                    <div className="whatsapp-preview-image-control">
-                                        <span>Preview Image</span>
-                                        <div className="whatsapp-preview-image-current">
-                                            <img
-                                                src={resolveAssetPath(weddingData.whatsapp.previewImageSrc || whatsAppPreviewFallbackImageSrc)}
-                                                alt=""
-                                                loading="lazy"
-                                                decoding="async"
-                                            />
-                                            <div>
-                                                <strong>
-                                                    {weddingData.whatsapp.previewImageSrc ? 'Selected wedding image' : 'Shaadi Nyota default image'}
-                                                </strong>
-                                                <span>Landscape images work best in WhatsApp link cards.</span>
-                                                <div className="guest-link-actions compact">
-                                                    <button type="button" onClick={() => setIsWhatsAppPreviewImagePickerOpen(true)}>
-                                                        Change Image
-                                                    </button>
-                                                    {weddingData.whatsapp.previewImageSrc && (
-                                                        <button type="button" onClick={() => updateWhatsAppSetting('previewImageSrc', '')}>
-                                                            Use Default
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {isWhatsAppPreviewImagePickerOpen && (
-                                        <div className="closing-picker-panel whatsapp-preview-image-picker">
-                                            <div className="closing-picker-header">
-                                                <div>
-                                                    <strong>Choose preview image</strong>
-                                                    <span>Select a wedding image or upload your own.</span>
-                                                </div>
-                                                <button type="button" onClick={() => setIsWhatsAppPreviewImagePickerOpen(false)}>Close</button>
-                                            </div>
-                                            <div className="whatsapp-preview-image-grid">
-                                                {whatsAppPreviewImageOptions.map((option) => (
-                                                    <button
-                                                        key={option.key}
-                                                        className="whatsapp-preview-image-option"
-                                                        type="button"
-                                                        onClick={() => {
-                                                            updateWhatsAppSetting('previewImageSrc', option.imageSrc);
-                                                            setIsWhatsAppPreviewImagePickerOpen(false);
-                                                        }}
-                                                    >
-                                                        <img src={resolveAssetPath(option.thumbnailSrc)} alt="" loading="lazy" decoding="async" />
-                                                        <span>
-                                                            <strong>{option.label}</strong>
-                                                            <small>{option.sectionLabel}</small>
-                                                        </span>
-                                                    </button>
-                                                ))}
-                                            </div>
-                                            <WeddingMediaLibrary
-                                                assets={weddingMedia}
-                                                pendingRemovalIds={pendingWeddingMediaDeletionIds}
-                                                selectedSrc={weddingData.whatsapp.previewImageSrc}
-                                                isUploading={isWhatsAppPreviewImageUploading}
-                                                isLoading={isWeddingMediaLoading}
-                                                setupRequired={weddingMediaSetupRequired}
-                                                disabled={!supabaseWeddingId}
-                                                previewShape="landscape"
-                                                onUpload={(file) => void uploadWhatsAppPreviewImage(file)}
-                                                onSelect={(asset) => {
-                                                    updateWhatsAppSetting('previewImageSrc', asset.publicUrl);
-                                                    setIsWhatsAppPreviewImagePickerOpen(false);
-                                                }}
-                                                onDelete={(asset) => void removeWeddingMediaAsset(asset)}
-                                                isInUse={isWeddingMediaInUse}
-                                            />
-                                        </div>
-                                    )}
-                                </div>
-
-                                <aside className="whatsapp-link-card-preview" aria-label="Invitation link card preview">
-                                    <span>Link preview</span>
-                                    <div className="whatsapp-link-card">
-                                        <img
-                                            src={resolveAssetPath(weddingData.whatsapp.previewImageSrc || whatsAppPreviewFallbackImageSrc)}
-                                            alt=""
-                                            loading="lazy"
-                                            decoding="async"
-                                        />
-                                        <div>
-                                            <strong>
-                                                {weddingData.whatsapp.previewTitle.trim()
-                                                    || getDefaultWhatsAppPreviewTitle(weddingData.couple.displayName)}
-                                            </strong>
-                                            <p>
-                                                {weddingData.whatsapp.previewDescription.trim()
-                                                    || getDefaultWhatsAppPreviewDescription(weddingData.couple.displayName)}
-                                            </p>
-                                            <span>{window.location.host}</span>
-                                        </div>
-                                    </div>
-                                </aside>
-                            </div>
-                        </section>
-                    </div>
-                ) : (
-                    <RsvpPlanLockedPanel title="WhatsApp Message is locked" whatsAppContext={paymentWhatsAppContext} />
-                ))}
                 {activeTab === 'rsvp-settings' && (hasDashboardRsvpAccess ? (
                     <div className="dashboard-panel rsvp-settings-panel">
                         <div className="dashboard-panel-header dashboard-panel-header-row">
@@ -6009,9 +5050,7 @@ export default function Dashboard({
                                 <p className="dashboard-eyebrow">RSVP Form</p>
                                 <h2>RSVP form settings</h2>
                             </div>
-                            <button className="dashboard-primary-btn" type="button" disabled={isSavingDashboard} onClick={handleSaveDraft}>
-                                {isSavingDashboard ? 'Saving...' : saveAllChangesLabel}
-                            </button>
+
                         </div>
                         <section className="rsvp-settings-card rsvp-settings-card-stacked">
                             <div className="rsvp-settings-card-header">
@@ -6033,7 +5072,7 @@ export default function Dashboard({
                                         checked={weddingData.rsvp.mealPreferenceEnabled}
                                         onLabel="Enabled"
                                         offLabel="Disabled"
-                                        helperText="Controls personalized guest links. Open Invitations have their own meal-preference setting."
+                                        helperText="Controls personalized guest links. Group invitations have their own meal-preference setting."
                                         onChange={(checked) => updateRsvp('mealPreferenceEnabled', checked)}
                                     />
                                 </div>
@@ -6060,15 +5099,9 @@ export default function Dashboard({
                 {activeTab === 'rsvp' && (hasDashboardRsvpAccess ? (
                     <div className="dashboard-panel rsvp-dashboard-panel">
                         <div className="dashboard-panel-header dashboard-panel-header-row">
-                            <div>
-                                <p className="dashboard-eyebrow">RSVP Responses</p>
-                                <h2>Response analytics</h2>
-                            </div>
+                            <h2>RSVP responses</h2>
                             <div className="dashboard-header-actions">
-                                <button className="dashboard-primary-btn secondary" type="button" disabled={isSavingDashboard} onClick={handleSaveDraft}>
-                                    {isSavingDashboard ? 'Saving...' : saveAllChangesLabel}
-                                </button>
-                                <button className="dashboard-primary-btn secondary" type="button" onClick={exportRsvpCsv}>
+                                <button className="dashboard-primary-btn secondary" type="button" disabled={isRsvpLoading || rsvpLoadFailed} onClick={exportRsvpCsv}>
                                     Export RSVP CSV
                                 </button>
                                 {!supabaseWeddingId && (
@@ -6078,69 +5111,87 @@ export default function Dashboard({
                                 )}
                             </div>
                         </div>
+                        {isRsvpLoading ? (
+                            <p className="dashboard-note" role="status">Loading RSVP responses…</p>
+                        ) : rsvpLoadFailed ? (
+                            <div className="rsvp-load-error">
+                                <p role="alert">Could not load RSVP responses.</p>
+                                <button className="dashboard-primary-btn secondary" type="button" onClick={() => setRsvpLoadAttempt((attempt) => attempt + 1)}>Retry</button>
+                            </div>
+                        ) : (
+                            <>
+                                <section className="rsvp-reply-progress" aria-labelledby="rsvp-progress-heading">
+                                    <div className="rsvp-progress-header">
+                                        <div>
+                                            <h3 id="rsvp-progress-heading">Who has replied?</h3>
+                                            <p>{guestEntriesWithEvents > 0
+                                                ? `One reply can cover a person or family. ${guestEntriesWithEvents.toLocaleString()} guest ${guestEntriesWithEvents === 1 ? 'entry has' : 'entries have'} events to answer.`
+                                                : 'No guest entries have invited events yet.'}</p>
+                                        </div>
+                                        <button type="button" className="dashboard-primary-btn secondary"
+                                            onClick={() => showGuestsByRsvp(guestEntriesAwaitingReplies > 0 ? 'pending' : 'all')}>
+                                            {guestEntriesAwaitingReplies > 0 ? 'Find guests to follow up' : 'View guest responses'}
+                                        </button>
+                                    </div>
+                                    {guestEntriesWithEvents > 0 && (
+                                        <>
+                                            <dl className="rsvp-progress-counts">
+                                                <div><dt>Replied to all events</dt><dd>{completeReplies.toLocaleString()}</dd></div>
+                                                <div><dt>Replied to some events</dt><dd>{partialReplies.toLocaleString()}</dd></div>
+                                                <div><dt>No reply yet</dt><dd>{noReply.toLocaleString()}</dd></div>
+                                            </dl>
+                                            <progress aria-label="Guest entries that replied to all invited events" value={completeReplies} max={guestEntriesWithEvents} />
+                                        </>
+                                    )}
+                                </section>
 
-                        <div className="guest-summary-grid rsvp-summary-grid">
-                            <InfoBlock label="Total Invited Guests" value={String(guestSummary.totalInvitedCount)} />
-                            <InfoBlock label="Confirmed Guests" value={String(rsvpAnalytics.totals.people.yes)} />
-                            <InfoBlock label="Maybe Guests" value={String(rsvpAnalytics.totals.people.maybe)} />
-                            <InfoBlock label="Declined Guests" value={String(rsvpAnalytics.totals.people.no)} />
-                            <InfoBlock label="Pending Guests" value={String(rsvpAnalytics.totals.people.pending)} />
-                        </div>
-                        <div className="guest-summary-grid rsvp-summary-grid secondary-summary-grid">
-                            <InfoBlock label="Total Families" value={String(weddingData.rsvp.guests.length)} />
-                            <InfoBlock label="Confirmed Families" value={String(rsvpAnalytics.totals.families.yes)} />
-                            <InfoBlock label="Maybe Families" value={String(rsvpAnalytics.totals.families.maybe)} />
-                            <InfoBlock label="Declined Families" value={String(rsvpAnalytics.totals.families.no)} />
-                            <InfoBlock label="Pending Families" value={String(rsvpAnalytics.totals.families.pending)} />
-                        </div>
-                        {isRsvpLoading && <p className="dashboard-note">Loading RSVP responses...</p>}
-                        {!isRsvpLoading && rsvpResponses.filter((response) => response.weddingSlug === weddingData.wedding.slug).length === 0 && (
-                            <p className="dashboard-note">No RSVP responses yet.</p>
+                                <RsvpTable title="Attendance by event" helperText="These are seats, including family members. If 2 of 4 guests accept, 2 seats are confirmed and 2 count under Not attending. Select an awaiting-reply count to find those guests."
+                                    firstColumn="Event" columns={['Invited', 'Confirmed', 'Maybe', 'Not attending', 'Awaiting reply']} highlightColumn={1}
+                                    emptyText="No events to report yet."
+                                    rows={rsvpAnalytics.eventSummaries.map(({ event, invitedPeople, counts: { people } }) => ({
+                                        id: event.id, label: event.eventName, values: [invitedPeople, people.yes, people.maybe, people.no, people.pending],
+                                        pendingAction: people.pending ? () => showGuestsByRsvp('pending', event.id) : undefined,
+                                    }))} />
+
+                                <RsvpTable title="Replies by event" helperText="Each guest entry counts once, whether it represents one person or a family. Yes, No and Maybe all count as replies."
+                                    firstColumn="Event" columns={['Guest entries invited', 'Replied', 'Reply rate', 'Awaiting reply']} highlightColumn={1}
+                                    pendingUnit="guest entries" emptyText="No events to report yet."
+                                    rows={rsvpAnalytics.eventSummaries.map(({ event, invitedGuests, counts: { families } }) => {
+                                        const replied = invitedGuests.length - families.pending;
+                                        const replyRate = invitedGuests.length > 0
+                                            ? (replied / invitedGuests.length).toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 2 })
+                                            : '—';
+                                        return {
+                                            id: event.id, label: event.eventName, values: [invitedGuests.length, replied, replyRate, families.pending],
+                                            pendingAction: families.pending ? () => showGuestsByRsvp('pending', event.id) : undefined,
+                                        };
+                                    })} />
+
+                                <RsvpTable title="Meal preferences" helperText="Meal counts use confirmed seats. Guests without a recorded preference appear under Other / unspecified."
+                                    firstColumn="Event" columns={['Confirmed seats', 'Veg', 'Non-veg', 'Jain', 'Other / unspecified']} highlightColumn={0}
+                                    emptyText="No events to report yet."
+                                    rows={rsvpAnalytics.eventMealSummaries.map(({ event, mealCounts: { veg, nonVeg, jain, other } }) => ({
+                                        id: event.id, label: event.eventName, values: [veg + nonVeg + jain + other, veg, nonVeg, jain, other],
+                                    }))} />
+
+                                <RsvpTable title="Category breakdown"
+                                    helperText={categoryReportEvent ? `Seat counts for ${categoryReportEvent.eventName}.` : 'Seat counts are summed across events. A person invited to two events counts twice.'}
+                                    firstColumn="Category" columns={['Invited', 'Confirmed', 'Maybe', 'Not attending', 'Awaiting reply']} highlightColumn={1}
+                                    actions={weddingData.events.length > 0 && (
+                                        <label className="rsvp-category-filter">
+                                            <span>Event</span>
+                                            <select value={categoryReportEvent?.id ?? ''} onChange={(event) => setCategoryReportEventId(event.target.value)}>
+                                                <option value="">All events</option>
+                                                {weddingData.events.map(({ id, eventName }) => <option key={id} value={id}>{eventName}</option>)}
+                                            </select>
+                                        </label>
+                                    )}
+                                    emptyText={categoryReportEvent ? 'No guest entries are assigned to this event yet.' : 'No guest categories to report yet.'}
+                                    rows={rsvpAnalytics.categorySummaries.map(({ category, invitedCount, counts: { people } }) => ({
+                                        id: category, label: category, values: [invitedCount, people.yes, people.maybe, people.no, people.pending],
+                                    }))} />
+                            </>
                         )}
-
-                        <RsvpTable title="Event-wise Guest Count" headers={['Event', 'Invited Guests', 'Confirmed Guests', 'Maybe Guests', 'Declined Guests', 'Pending Guests']}>
-                            {rsvpAnalytics.eventSummaries.map(({ event, invitedPeople, counts }) => (
-                                <tr key={event.id}>
-                                    <td>{event.eventName}</td>
-                                    <td>{invitedPeople}</td>
-                                    <td>{counts.people.yes}</td>
-                                    <td>{counts.people.maybe}</td>
-                                    <td>{counts.people.no}</td>
-                                    <td>{counts.people.pending}</td>
-                                </tr>
-                            ))}
-                        </RsvpTable>
-
-                        <RsvpTable
-                            title="Meal Preference by Event"
-                            helperText="Meal counts include responses from personalized and Open Invitations whenever meal preference was enabled for that invitation."
-                            headers={['Event', 'Veg Guests', 'Non-Veg Guests', 'Jain Guests', 'Other / Not Specified']}
-                        >
-                            {rsvpAnalytics.eventMealSummaries.map(({ event, mealCounts }) => (
-                                <tr key={event.id}>
-                                    <td>{event.eventName}</td>
-                                    <td>{mealCounts.veg}</td>
-                                    <td>{mealCounts.nonVeg}</td>
-                                    <td>{mealCounts.jain}</td>
-                                    <td>{mealCounts.other}</td>
-                                </tr>
-                            ))}
-                        </RsvpTable>
-
-                        <p className="dashboard-note">View guest-wise RSVP responses in the Guests tab.</p>
-
-                        <RsvpTable title="Category-wise Guest Summary" headers={['Category', 'Invited Guests', 'Confirmed Guests', 'Maybe Guests', 'Declined Guests', 'Pending Guests']}>
-                            {rsvpAnalytics.categorySummaries.map(({ category, invitedCount, counts }) => (
-                                <tr key={category}>
-                                    <td>{category}</td>
-                                    <td>{invitedCount}</td>
-                                    <td>{counts.people.yes}</td>
-                                    <td>{counts.people.maybe}</td>
-                                    <td>{counts.people.no}</td>
-                                    <td>{counts.people.pending}</td>
-                                </tr>
-                            ))}
-                        </RsvpTable>
                     </div>
                 ) : (
                     <RsvpPlanLockedPanel title="RSVP Responses is locked" whatsAppContext={paymentWhatsAppContext} />
@@ -6153,9 +5204,7 @@ export default function Dashboard({
                                 <p className="dashboard-eyebrow">Closing Gallery</p>
                                 <h2>Edit the final thank-you section</h2>
                             </div>
-                            <button className="dashboard-primary-btn" type="button" disabled={isSavingDashboard} onClick={handleSaveDraft}>
-                                {isSavingDashboard ? 'Saving...' : saveAllChangesLabel}
-                            </button>
+
                         </div>
                         <p className="dashboard-note">
                             Closing Gallery appears at the end of the invite. The thank-you section always uses the common invite design; couple photos are optional.
@@ -6311,6 +5360,44 @@ export default function Dashboard({
                 )}
             </section>
         </main>
+    );
+}
+
+function GuestDetailsEditor({ guest, onClose, onSave }: {
+    guest: WeddingGuest;
+    onClose: () => void;
+    onSave: (guestId: string, fields: { guestName: string; phone: string; category: string; familySize: number }) => Promise<boolean>;
+}) {
+    const [draft, setDraft] = useState({ guestName: guest.guestName, phone: guest.phone, category: guest.category, familySize: guest.invitedCount });
+    const [saving, setSaving] = useState(false);
+    const [attemptFailed, setAttemptFailed] = useState(false);
+    return (
+        <dialog className="dashboard-whatsapp-dialog guest-details-dialog" aria-label="Edit guest" onClose={onClose}
+            onCancel={(event) => { if (saving) event.preventDefault(); }} ref={(node) => { if (node && !node.open) node.showModal(); }}>
+            <form onSubmit={async (event) => {
+                event.preventDefault();
+                if (saving) return;
+                setSaving(true);
+                setAttemptFailed(false);
+                try {
+                    if (await onSave(guest.id, draft)) onClose();
+                    else setAttemptFailed(true);
+                } finally { setSaving(false); }
+            }}>
+                <h2>Edit guest</h2>
+                <label>Guest or family name<input autoFocus required value={draft.guestName} onChange={(event) => setDraft({ ...draft, guestName: event.target.value })} /></label>
+                <label>Phone<input type="tel" value={draft.phone} onChange={(event) => setDraft({ ...draft, phone: event.target.value })} /></label>
+                <label>Category<input value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
+                <label>Family size<select value={draft.familySize} onChange={(event) => setDraft({ ...draft, familySize: Number(event.target.value) })}>
+                    {Array.from({ length: MAX_GUEST_FAMILY_SIZE }, (_, index) => index + 1).map((size) => <option key={size}>{size}</option>)}
+                </select></label>
+                {attemptFailed && <p role="alert">Could not save. Check the guest details or the wedding guest limit.</p>}
+                <div className="dashboard-whatsapp-dialog-actions">
+                    <button type="button" className="dashboard-primary-btn secondary" disabled={saving} onClick={onClose}>Cancel</button>
+                    <button type="submit" className="dashboard-primary-btn" disabled={saving}>{saving ? "Saving…" : "Save guest"}</button>
+                </div>
+            </form>
+        </dialog>
     );
 }
 
@@ -6685,11 +5772,11 @@ function SectionBackgroundPicker({
     onDeleteMedia: (asset: WeddingMediaAsset) => void;
     isMediaInUse: (asset: WeddingMediaAsset) => boolean;
 }) {
-    return (
-        <div className="section-background-picker">
+    const isCardImage = label === 'Card image';
+    const imageControls = (
+        <>
             <div className="section-background-picker-header">
-                <span>{label}</span>
-                <p>Choose plain or a subtle texture for this section.</p>
+                <p>{isCardImage ? 'Choose a preset or upload a photo for the sharing card.' : 'Choose a background for this section.'}</p>
             </div>
             <div className="section-background-option-grid">
                 {sectionBackgroundPresets.map((option) => {
@@ -6702,8 +5789,8 @@ function SectionBackgroundPicker({
                             onClick={() => onChange(option.imageSrc)}
                         >
                             {option.imageSrc ? <img src={resolveAssetPath(option.imageSrc)} alt="" loading="lazy" decoding="async" /> : <span className="section-background-plain-swatch" />}
-                            <strong>{option.label}</strong>
-                            <span>{option.helper}</span>
+                            <strong>{isCardImage && !option.imageSrc ? 'Default image' : option.label}</strong>
+                            <span>{isCardImage && !option.imageSrc ? 'Opening image or Shaadi Nyota logo' : option.helper}</span>
                         </button>
                     );
                 })}
@@ -6722,7 +5809,18 @@ function SectionBackgroundPicker({
                 onDelete={onDeleteMedia}
                 isInUse={isMediaInUse}
             />
-        </div>
+        </>
+    );
+    return isCardImage ? (
+        <section className="section-background-picker link-card-image-picker" aria-labelledby="link-card-image-heading">
+            <h3 id="link-card-image-heading">Choose card image</h3>
+            {imageControls}
+        </section>
+    ) : (
+        <details className="workspace-fold section-background-picker">
+            <summary>{`Appearance · ${label}`}</summary>
+            {imageControls}
+        </details>
     );
 }
 function ClosingGalleryPreview({
@@ -6740,15 +5838,6 @@ function ClosingGalleryPreview({
     );
 }
 
-function InfoBlock({ label, value }: { label: string; value: string }) {
-    return (
-        <div className="info-block">
-            <span>{label}</span>
-            <strong>{value}</strong>
-        </div>
-    );
-}
-
 function WebsiteActivationIcon({
     state,
     size = 20,
@@ -6761,93 +5850,6 @@ function WebsiteActivationIcon({
         return <Clock3 size={size} strokeWidth={2} aria-hidden="true" />;
     }
     return <CircleAlert size={size} strokeWidth={2} aria-hidden="true" />;
-}
-
-function WebsiteActivationBanner({
-    state,
-    websiteUrl,
-    onCopy,
-    onPreview,
-}: {
-    state: WebsiteActivationState;
-    websiteUrl: string;
-    onCopy: () => void;
-    onPreview: () => void;
-}) {
-    const content: Record<WebsiteActivationState, { title: string; message: string }> = {
-        unpaid: {
-            title: 'Your website is not live yet',
-            message: 'Complete payment and request verification to activate your public wedding invitation.',
-        },
-        'verification-pending': {
-            title: 'Payment verification is in progress',
-            message: 'Your website remains private while the Shaadi Nyota team reviews your payment.',
-        },
-        'publishing-pending': {
-            title: 'Payment verified. Publishing is pending',
-            message: 'Your website is ready for final review and remains private until it is published.',
-        },
-        live: {
-            title: 'Your wedding website is live',
-            message: 'Guests can now open and share your public wedding invitation.',
-        },
-        suspended: {
-            title: 'Your website is temporarily unavailable',
-            message: 'The public invitation is currently unavailable. Contact Shaadi Nyota for assistance.',
-        },
-    };
-    const current = content[state];
-    const paymentComplete = state === 'publishing-pending' || state === 'live' || state === 'suspended';
-    const verificationComplete = state === 'publishing-pending' || state === 'live' || state === 'suspended';
-
-    return (
-        <section className={`website-activation-banner status-${state}`} aria-live="polite">
-            <div className="website-activation-summary">
-                <span className="website-activation-icon">
-                    <WebsiteActivationIcon state={state} size={22} />
-                </span>
-                <div>
-                    <span className="website-activation-kicker">Website activation</span>
-                    <h3>{current.title}</h3>
-                    <p>{current.message}</p>
-                </div>
-            </div>
-
-            <ol className="website-activation-steps" aria-label="Website activation progress">
-                <li className="complete"><span>1</span>Build website</li>
-                <li className={paymentComplete ? 'complete' : state === 'unpaid' ? 'current' : 'complete'}><span>2</span>Complete payment</li>
-                <li className={verificationComplete ? 'complete' : state === 'verification-pending' ? 'current' : ''}><span>3</span>Verification</li>
-                <li className={state === 'live' ? 'complete current' : state === 'publishing-pending' ? 'current' : ''}><span>4</span>Website live</li>
-            </ol>
-
-            <div className="website-activation-actions">
-                {state === 'live' ? (
-                    <>
-                        <a className="dashboard-primary-btn" href={websiteUrl} target="_blank" rel="noreferrer">
-                            <ExternalLink size={16} aria-hidden="true" />
-                            Open website
-                        </a>
-                        <button className="dashboard-primary-btn secondary" type="button" onClick={onCopy}>
-                            <Copy size={16} aria-hidden="true" />
-                            Copy link
-                        </button>
-                    </>
-                ) : (
-                    <>
-                        <button className="dashboard-primary-btn" type="button" onClick={onPreview}>
-                            <Eye size={16} aria-hidden="true" />
-                            Preview website
-                        </button>
-                        {state === 'unpaid' && (
-                            <a className="dashboard-primary-btn secondary" href="#manual-payment-details">
-                                View payment details
-                            </a>
-                        )}
-                    </>
-                )}
-            </div>
-        </section>
-    );
 }
 
 function ManualPaymentCard({
@@ -6871,7 +5873,7 @@ function ManualPaymentCard({
             <div className="manual-payment-header">
                 <div>
                     <span className="manual-payment-eyebrow">Manual payment</span>
-                    <h3>{isPaid ? 'Your Plan Is Active' : 'Complete Your Payment'}</h3>
+                    <h3>{isPaid ? 'Your Plan Is Active' : isPending ? 'Payment verification pending' : 'Complete Your Payment'}</h3>
                 </div>
                 <strong>{paymentStatusLabels[paymentStatus]}</strong>
             </div>
@@ -6885,7 +5887,7 @@ function ManualPaymentCard({
                     <li key={feature}>{feature}</li>
                 ))}
             </ul>
-            {!isPaid && (
+            {!isPaid && !isPending && (
                 <div className="manual-payment-instructions">
                     <strong>Manual Payment Required</strong>
                     {paymentConfig.instructions.map((instruction) => (
@@ -6954,44 +5956,6 @@ function RsvpPlanLockedPanel({
             </div>
             <RsvpUpgradeCard whatsAppContext={whatsAppContext} />
         </div>
-    );
-}
-
-function WebsiteUrlCard({
-    url,
-    isLive,
-    onCopy,
-    onPreview,
-}: {
-    url: string;
-    isLive: boolean;
-    onCopy: () => void;
-    onPreview: () => void;
-}) {
-    return (
-        <section className="website-url-card">
-            <div>
-                <p className="dashboard-eyebrow">{isLive ? 'Live website URL' : 'Reserved website URL'}</p>
-                {isLive
-                    ? <a href={url} target="_blank" rel="noreferrer">{url}</a>
-                    : <span className="website-url-value">{url}</span>}
-                {!isLive && <small>Your public link is reserved but remains private until activation.</small>}
-            </div>
-            <div className="website-url-actions">
-                <button className="dashboard-primary-btn secondary" type="button" onClick={onCopy}>
-                    Copy URL
-                </button>
-                {isLive ? (
-                    <a className="dashboard-primary-btn" href={url} target="_blank" rel="noreferrer">
-                        Open Website
-                    </a>
-                ) : (
-                    <button className="dashboard-primary-btn" type="button" onClick={onPreview}>
-                        Preview Website
-                    </button>
-                )}
-            </div>
-        </section>
     );
 }
 
@@ -7287,29 +6251,6 @@ function EventVisualCard({
     );
 }
 
-function ReadOnlyBadgeCard({
-    label,
-    value,
-    helperText,
-    actionLabel,
-}: {
-    label: string;
-    value: string;
-    helperText: string;
-    actionLabel?: string;
-}) {
-    return (
-        <div className="readonly-card">
-            <span>{label}</span>
-            <strong>{value}</strong>
-            <p>{helperText}</p>
-            {actionLabel && (
-                <button type="button" disabled>{actionLabel}</button>
-            )}
-        </div>
-    );
-}
-
 function GuestCsvValidationPanel({
     analysis,
     mode,
@@ -7344,11 +6285,10 @@ function GuestCsvValidationPanel({
         <section className={`csv-validation-panel${hasErrors ? ' has-errors' : ' is-ready'}`} aria-live="polite">
             <div className="csv-validation-header">
                 <div>
-                    <span>{hasErrors ? 'Needs attention' : 'Ready to import'}</span>
                     <strong>
                         {hasErrors
-                            ? `${errors.length.toLocaleString()} blocking error${errors.length === 1 ? '' : 's'} found`
-                            : `${analysis.validRows.toLocaleString()} guest row${analysis.validRows === 1 ? '' : 's'} validated`}
+                            ? 'Fix the issues below, then upload your CSV again.'
+                            : `${analysis.validRows.toLocaleString()} guest ${analysis.validRows === 1 ? 'entry is' : 'entries are'} ready to import`}
                     </strong>
                 </div>
                 {analysis.issues.length > 0 && (
@@ -7358,15 +6298,7 @@ function GuestCsvValidationPanel({
                 )}
             </div>
 
-            <div className="csv-validation-metrics">
-                <span><strong>{analysis.totalRows.toLocaleString()}</strong>Rows checked</span>
-                <span><strong>{analysis.validRows.toLocaleString()}</strong>Valid rows</span>
-                <span><strong>{analysis.phoneNormalizations.length.toLocaleString()}</strong>Phones normalized</span>
-                <span><strong>{errors.length.toLocaleString()}</strong>Errors</span>
-                <span><strong>{warnings.length.toLocaleString()}</strong>Warnings</span>
-                <span><strong>{analysis.resultingGuestEntries.toLocaleString()}</strong>Resulting guests</span>
-                <span><strong>{analysis.resultingPeople.toLocaleString()}</strong>Resulting people</span>
-            </div>
+            {!hasErrors && <p>After import, your guest list will have {analysis.resultingGuestEntries.toLocaleString()} guest entries and {analysis.resultingPeople.toLocaleString()} people.</p>}
 
             {analysis.phoneNormalizations.length > 0 && (
                 <details className="csv-issue-group csv-phone-normalizations">
@@ -7397,7 +6329,7 @@ function GuestCsvValidationPanel({
 
             {errors.length > 0 && (
                 <details className="csv-issue-group" open>
-                    <summary>Blocking errors ({errors.length.toLocaleString()})</summary>
+                    <summary>Issues to fix ({errors.length.toLocaleString()})</summary>
                     {renderIssueList(errors)}
                 </details>
             )}
@@ -7510,34 +6442,113 @@ function SelectField({
     );
 }
 
+function GuestContactDetails({ guest }: { guest: WeddingGuest }) {
+    return (
+        <dl className="guest-identity-details">
+            <div><dt>Phone</dt><dd>{guest.phone || 'No number'}</dd></div>
+            <div><dt>Category</dt><dd>{guest.category || 'Uncategorized'}</dd></div>
+            <div><dt>Family size</dt><dd>{guest.invitedCount}</dd></div>
+        </dl>
+    );
+}
+
+function GuestRowEditButton({ label, ariaLabel, onClick, expanded }: {
+    label: string;
+    ariaLabel: string;
+    onClick: () => void;
+    expanded?: boolean;
+}) {
+    const Icon = expanded ? Check : Pencil;
+    return (
+        <button className="guest-row-edit-button" type="button" aria-label={ariaLabel} aria-expanded={expanded} onClick={onClick}>
+            <Icon size={13} strokeWidth={1.7} aria-hidden="true" />
+            {label}
+        </button>
+    );
+}
+
+function LinkSharePreview({ wedding }: { wedding: SampleWeddingData }) {
+    const coupleName = wedding.couple.displayName
+        || [wedding.couple.groomName, wedding.couple.brideName].filter(Boolean).join(' & ')
+        || 'Wedding';
+    const title = wedding.whatsapp.previewTitle.trim() || wedding.wedding.pageTitle.trim() || `${coupleName} Invitation`;
+    const description = wedding.whatsapp.previewDescription.trim()
+        || `You are invited to celebrate ${coupleName}. Open your personalized wedding invitation.`;
+    const imageSrc = wedding.whatsapp.previewImageSrc || wedding.hero.revealImageSrc;
+
+    return (
+        <section className="link-share-preview" aria-labelledby="link-share-preview-heading">
+            <h3 id="link-share-preview-heading">Live card preview</h3>
+            <div className="link-share-card">
+                <img src={resolveAssetPath(imageSrc || '/assets/brand/shaadi-nyota-logo.png')}
+                    className={imageSrc ? undefined : 'link-share-default-image'} alt="" />
+                <div className="link-share-card-copy">
+                    <span>{window.location.hostname}</span>
+                    <strong>{title}</strong>
+                    <p>{description}</p>
+                </div>
+            </div>
+            <p className="link-preview-note">This preview updates as you edit. Save changes to update the shared card. Messaging apps may crop the image or shorten the text.</p>
+        </section>
+    );
+}
+
 function RsvpTable({
     title,
     helperText,
-    headers,
-    children,
+    firstColumn,
+    columns,
+    highlightColumn,
+    emptyText,
+    rows,
+    actions,
+    pendingUnit = 'seats',
 }: {
     title: string;
     helperText?: string;
-    headers: string[];
-    children: React.ReactNode;
+    firstColumn: string;
+    columns: string[];
+    highlightColumn?: number;
+    emptyText: string;
+    rows: { id: string; label: string; values: (number | string)[]; pendingAction?: () => void }[];
+    actions?: ReactNode;
+    pendingUnit?: string;
 }) {
     return (
-        <section className="rsvp-analytics-section">
-            <h3>{title}</h3>
-            {helperText && <p className="rsvp-table-helper">{helperText}</p>}
-            <div className="guest-table-wrap">
-                <table className="guest-table rsvp-analytics-table">
-                    <thead>
-                        <tr>
-                            {headers.map((header) => (
-                                <th key={header}>{header}</th>
-                            ))}
-                        </tr>
-                    </thead>
-                    <tbody>{children}</tbody>
-                </table>
-            </div>
-        </section>
+        <div className="rsvp-analytics-section">
+            <div className="rsvp-report-heading"><h3>{title}</h3>{actions}</div>
+            {rows.length > 0 ? (
+                <>
+                    {helperText && <p className="rsvp-table-helper">{helperText}</p>}
+                    <div className="rsvp-table-wrap">
+                        <table className="rsvp-analytics-table" role="table" aria-label={title}>
+                            <thead role="rowgroup">
+                                <tr role="row">
+                                    <th scope="col" role="columnheader">{firstColumn}</th>
+                                    {columns.map((heading) => <th key={heading} scope="col" role="columnheader">{heading}</th>)}
+                                </tr>
+                            </thead>
+                            <tbody role="rowgroup">
+                                {rows.map(({ id, label, values, pendingAction }) => (
+                                    <tr key={id} role="row">
+                                        <th scope="row" role="rowheader">{label}</th>
+                                        {values.map((value, index) => (
+                                            <td key={columns[index]} role="cell" className={index === highlightColumn ? 'rsvp-confirmed-cell' : undefined}>
+                                                <span className="rsvp-cell-label" aria-hidden="true">{columns[index]}</span>
+                                                {pendingAction && index === values.length - 1 ? (
+                                                    <button type="button" className="rsvp-pending-link" onClick={pendingAction}
+                                                        aria-label={`${value.toLocaleString()} ${pendingUnit} awaiting a reply for ${label}. View guest list.`}>{value.toLocaleString()}</button>
+                                                ) : value.toLocaleString()}
+                                            </td>
+                                        ))}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </>
+            ) : <p className="dashboard-note">{emptyText}</p>}
+        </div>
     );
 }
 

@@ -13,6 +13,7 @@ import {
 } from '../data/sampleWeddingData';
 import { loadSupabasePersonalizedRsvpResponses, saveSupabaseRsvpSubmission } from '../lib/supabaseWeddingData';
 import { getOptimizedAssetPath } from '../data/assetRegistry';
+import { getEventDirectionsUrl } from '../lib/eventDirections';
 
 interface Section4Props {
     rsvp: SampleWeddingData['rsvp'];
@@ -235,7 +236,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
     };
 
     return (
-        <section className={`section-wrapper section-4 rsvp-section personalized-rsvp-section${rsvpBackgroundClassName}`} style={rsvpSectionStyle}>
+        <section id="invitation-rsvp" className={`section-wrapper section-4 rsvp-section personalized-rsvp-section${rsvpBackgroundClassName}`} style={rsvpSectionStyle}>
             <div className="rsvp-container personalized-rsvp-container">
                 <div className="rsvp-header-area compact-rsvp-header">
                     <div className="step-indicator">{guest.guestName}</div>
@@ -245,6 +246,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                     {rsvp.subtitle && <p>{rsvp.subtitle}</p>}
                 </div>
 
+                {!submitted && <>
                 <div className="rsvp-event-list compact-rsvp-list">
                     {events.map((event) => {
                         const response = responses.find((item) => item.eventId === event.id);
@@ -257,6 +259,8 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                                 <div className="rsvp-event-copy">
                                     <h3>{event.eventName}</h3>
                                     <p>{event.date} - {event.startTime}</p>
+                                    {(event.venueName || event.city) && <p>{[event.venueName, event.city].filter(Boolean).join(", ")}</p>}
+                                    {getEventDirectionsUrl(event.mapsUrl) && <a className="rsvp-directions" href={getEventDirectionsUrl(event.mapsUrl)} target="_blank" rel="noopener noreferrer">Directions</a>}
                                     {invitedCount !== null && <p className="rsvp-event-invited-count">Invitees: {invitedCount}</p>}
                                 </div>
                                 <div className="rsvp-segmented-control">
@@ -265,6 +269,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                                             key={status}
                                             type="button"
                                             className={selectedStatus === status ? 'selected' : ''}
+                                            aria-pressed={selectedStatus === status}
                                             onClick={() => updateStatus(event.id, status)}
                                         >
                                             {status === 'yes' && 'Yes'}
@@ -314,12 +319,15 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                 <button className="rsvp-submit-btn micro-interaction" type="button" onClick={handleSubmit}>
                     Submit RSVP
                 </button>
+                </>}
 
                 {submitted && (
                     <div ref={successMessageRef} className="rsvp-step success-step rsvp-submit-success" role="status" aria-live="polite">
+                        <h3>RSVP saved</h3>
                         {rsvp.successMessage.map((message) => (
                             <p key={message} className="success-text">{message}</p>
                         ))}
+                        <button className="rsvp-submit-btn" type="button" onClick={() => setSubmitted(false)}>Edit response</button>
                     </div>
                 )}
                 {submitError && (

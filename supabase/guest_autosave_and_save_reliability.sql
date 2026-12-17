@@ -7,6 +7,16 @@ alter table public.guests
   add column if not exists phone_input text,
   add column if not exists client_ref text;
 
+alter table public.guest_event_invites
+  add column if not exists invitee_count_display_mode text;
+
+alter table public.guest_event_invites
+  drop constraint if exists guest_event_invites_invitee_count_display_mode_check;
+
+alter table public.guest_event_invites
+  add constraint guest_event_invites_invitee_count_display_mode_check
+  check (invitee_count_display_mode in ('all', 'number'));
+
 update public.guests
 set phone_input = coalesce(phone, '')
 where phone_input is null;
@@ -86,8 +96,10 @@ declare
   family_size integer;
   event_refs jsonb := coalesce(guest_row -> 'invited_event_ids', '[]'::jsonb);
   event_counts jsonb := coalesce(guest_row -> 'invited_event_counts', '{}'::jsonb);
+  event_display_modes jsonb := coalesce(guest_row -> 'invited_event_display_modes', '{}'::jsonb);
   event_ref text;
   invite_count integer;
+  invite_display_mode text;
 begin
   select * into target_wedding
   from public.weddings
@@ -122,7 +134,10 @@ begin
     raise exception 'Family Size must be between 1 and 20.' using errcode = '22023';
   end if;
 
-  if jsonb_typeof(event_refs) <> 'array' or jsonb_typeof(event_counts) <> 'object' then
+  if jsonb_typeof(event_refs) <> 'array'
+    or jsonb_typeof(event_counts) <> 'object'
+    or jsonb_typeof(event_display_modes) <> 'object'
+  then
     raise exception 'Guest event assignments are invalid.' using errcode = '22023';
   end if;
 
@@ -138,7 +153,7 @@ begin
     end if;
 
     if expected_updated_at is not null and current_guest.updated_at is distinct from expected_updated_at then
-      raise exception 'This guest was changed in another session. Reload before saving again.' using errcode = '40001';
+      raise exception 'This guest was changed in another session. Reload before saving again.' using errcode = 'PT409';
     end if;
   else
     select * into current_guest
@@ -224,8 +239,16 @@ begin
       raise exception 'Event invitee counts must be between 1 and Family Size.' using errcode = '22023';
     end if;
 
-    insert into public.guest_event_invites (wedding_id, guest_id, event_id, invited_count)
-    values (target_wedding_id, resolved_guest_id, event_ref::uuid, invite_count);
+    invite_display_mode := nullif(event_display_modes ->> event_ref, '');
+    if invite_display_mode is not null and invite_display_mode not in ('all', 'number') then
+      raise exception 'Event invitee display mode must be All or number.' using errcode = '22023';
+    end if;
+
+    insert into public.guest_event_invites (
+      wedding_id, guest_id, event_id, invited_count, invitee_count_display_mode
+    ) values (
+      target_wedding_id, resolved_guest_id, event_ref::uuid, invite_count, invite_display_mode
+    );
   end loop;
 
   return jsonb_build_object(
@@ -275,7 +298,7 @@ begin
   end if;
 
   if expected_updated_at is not null and target_wedding.updated_at is distinct from expected_updated_at then
-    raise exception 'This wedding was changed in another session. Reload before saving again.' using errcode = '40001';
+    raise exception 'This wedding was changed in another session. Reload before saving again.' using errcode = 'PT409';
   end if;
 
   if jsonb_typeof(coalesce(wedding_row, '{}'::jsonb)) <> 'object'

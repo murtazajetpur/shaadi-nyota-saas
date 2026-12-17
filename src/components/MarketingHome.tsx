@@ -328,12 +328,11 @@ export default function MarketingHome() {
         <BrandMark />
         <nav aria-label="Homepage">
           <a href="#openings">Openings</a>
-          <a href="#sections">Sections</a>
           <a href="#dashboard-showcase">RSVP</a>
           <a href="#pricing">Pricing</a>
         </nav>
         <div className="marketing-header-actions">
-          <a className="marketing-login" href="/login">Login</a>
+          <a className="marketing-login" href="/login">Sign in</a>
           <a className="marketing-btn primary" href="/create-wedding">Create Website</a>
         </div>
       </header>
@@ -341,14 +340,14 @@ export default function MarketingHome() {
       <section className="marketing-hero">
         <div className="marketing-hero-copy">
           <p className="marketing-eyebrow">Premium Indian wedding websites</p>
-          <h1>A wedding website that feels like your first invitation ceremony.</h1>
+          <h1>Create a wedding invitation that feels like you.</h1>
           <p>
             Create a mobile-first wedding invite with cinematic openings, event-wise guest links,
             RSVP tracking, and a closing note that feels personal.
           </p>
           <div className="marketing-hero-actions">
-            <a className="marketing-btn primary" href="/create-wedding">Create Your Wedding Website</a>
-            <a className="marketing-btn secondary" href="#openings">Preview Starting Styles</a>
+            <a className="marketing-btn primary" href="/create-wedding">Create your website</a>
+            <a className="marketing-btn secondary" href="/templates/classic-envelope">View a demo</a>
           </div>
           <div className="marketing-hero-chips" aria-label="Product highlights">
             {trustValues.map((item) => (
@@ -370,6 +369,47 @@ export default function MarketingHome() {
         ].map((item) => (
           <span key={item}>{item}</span>
         ))}
+      </section>
+
+      <section className="marketing-section pricing" id="pricing">
+        <div className="marketing-section-heading">
+          <p className="marketing-eyebrow">Pricing</p>
+          <h2>Simple pricing for a polished wedding invite.</h2>
+        </div>
+        <div className="pricing-grid">
+          <article className="pricing-card">
+            <p>Wedding website</p>
+            <h3>Basic</h3>
+            <strong>{packageDetails.basic.priceLabel}</strong>
+            <ul>
+              <li>Cinematic wedding website</li>
+              <li>Opening Reveal</li>
+              <li>Our Story section</li>
+              <li>Event details</li>
+              <li>Closing Gallery</li>
+              <li>Mobile-first guest experience</li>
+              <li>Shareable wedding website</li>
+            </ul>
+            <a className="marketing-btn secondary" href="/create-wedding?plan=basic">Choose Basic</a>
+          </article>
+          <article className="pricing-card featured">
+            <p>Website + RSVP management</p>
+            <h3>Pro</h3>
+            <strong>{packageDetails.rsvp.priceLabel}</strong>
+            <ul>
+              <li>Everything in Basic</li>
+              <li>Guest list management</li>
+              <li>Personalized invite links</li>
+              <li>Event-wise guest visibility</li>
+              <li>RSVP dashboard</li>
+              <li>Share guest invites and reminders from your WhatsApp</li>
+            </ul>
+            <a className="marketing-btn primary" href="/create-wedding?plan=rsvp">Choose Pro</a>
+          </article>
+        </div>
+        <p className="pricing-note">
+          Build and preview first. When ready, submit your payment for verification so your site can go live.
+        </p>
       </section>
 
       <section className="marketing-section openings-showcase" id="openings">
@@ -397,7 +437,7 @@ export default function MarketingHome() {
                 <h3>{template.name}</h3>
                 <p>{template.description}</p>
                 <div className="template-badges">
-                  {['Watermarked Demo', 'Mobile First', 'Customizable'].map((badge) => <span key={badge}>{badge}</span>)}
+                  <span>Interactive demo</span>
                 </div>
                 <div className="template-actions">
                   <a href={template.previewHref}>Preview Demo</a>
@@ -409,7 +449,9 @@ export default function MarketingHome() {
         </div>
       </section>
 
-      <section className="marketing-section story-preview-section" id="sections">
+      <details className="marketing-more-examples" id="sections">
+        <summary>Explore website customization</summary>
+      <section className="marketing-section story-preview-section">
         <div className="marketing-section-heading">
           <p className="marketing-eyebrow">Our Story</p>
           <h2>Tell the story in the same visual language as the invite.</h2>
@@ -543,11 +585,13 @@ export default function MarketingHome() {
         </div>
       </section>
 
+      </details>
+
       <section className="marketing-section dashboard-showcase" id="dashboard-showcase">
         <div className="marketing-section-heading">
           <p className="marketing-eyebrow">RSVP Management</p>
-          <h2>Replace scattered guest tracking with one organized dashboard.</h2>
-          <p>Manage families, invited events, personal links, and RSVP responses without losing the elegance of the invite.</p>
+          <h2>Guests and RSVPs in one place.</h2>
+          <p>Manage each family’s invitation and see who is attending each event.</p>
         </div>
         <div className="dashboard-preview-grid">
           <article className="dashboard-mock-card guest-list-card">
@@ -575,15 +619,9 @@ export default function MarketingHome() {
             <div className="mock-progress"><span style={{ width: '64%' }} /></div>
             <p>Event-wise summaries help you see who is coming where.</p>
           </article>
-          <article className="dashboard-mock-card actions-card">
-            <span>Guest Link Actions</span>
-            <button type="button">Copy Invite Link</button>
-            <button type="button">Preview Guest View</button>
-            <button type="button">Copy Guest Link</button>
-          </article>
           <article className="dashboard-mock-card link-card">
             <span>Personalized Guest Links</span>
-            <code>shaadi-nyota.app/riya-arjun/invite/a7k2pq</code>
+            <code>/riya-arjun/invite/guest-code</code>
             <p>Preview each guest link and share only the events they should see.</p>
           </article>
         </div>
@@ -625,48 +663,6 @@ export default function MarketingHome() {
         </div>
       </section>
 
-      <section className="marketing-section pricing" id="pricing">
-        <div className="marketing-section-heading">
-          <p className="marketing-eyebrow">Pricing</p>
-          <h2>Simple pricing for a polished wedding invite.</h2>
-        </div>
-        <div className="pricing-grid">
-          <article className="pricing-card">
-            <p>Wedding website</p>
-            <h3>Basic</h3>
-            <strong>{packageDetails.basic.priceLabel}</strong>
-            <ul>
-              <li>Cinematic wedding website</li>
-              <li>Opening Reveal</li>
-              <li>Our Story section</li>
-              <li>Event details</li>
-              <li>Closing Gallery</li>
-              <li>Mobile-first guest experience</li>
-              <li>Manual payment verification</li>
-            </ul>
-            <a className="marketing-btn secondary" href="/create-wedding?plan=basic">Choose Basic</a>
-          </article>
-          <article className="pricing-card featured">
-            <p>Website + RSVP management</p>
-            <h3>Pro</h3>
-            <strong>{packageDetails.rsvp.priceLabel}</strong>
-            <ul>
-              <li>Everything in Basic</li>
-              <li>Guest list management</li>
-              <li>Personalized invite links</li>
-              <li>Event-wise guest visibility</li>
-              <li>RSVP dashboard</li>
-              <li>RSVP response tracking</li>
-            </ul>
-            <a className="marketing-btn primary" href="/create-wedding?plan=rsvp">Choose Pro</a>
-          </article>
-        </div>
-        <p className="pricing-note">
-          Manual payment and verification keep publishing controlled. After payment, request verification and your
-          website will be reviewed and made live within 24-48 hours.
-        </p>
-      </section>
-
       <section className="marketing-section faq" id="faq">
         <div className="marketing-section-heading">
           <p className="marketing-eyebrow">FAQ</p>
@@ -699,9 +695,9 @@ export default function MarketingHome() {
           <a href="#sections">Sections</a>
           <a href="#pricing">Pricing</a>
           <a href="/login">Login</a>
-          <a href="/privacy-policy">Privacy Policy</a>
           <a href="/terms">Terms and Conditions</a>
           <a href="/refund-policy">Refund Policy</a>
+          <a href="/privacy-policy">Privacy Policy</a>
           <a href={contactUrl} target="_blank" rel="noreferrer">Contact</a>
         </nav>
         <small>&copy; {new Date().getFullYear()} Shaadi Nyota. All rights reserved.</small>

@@ -56,19 +56,21 @@ const trackingError = (detail: string) => {
 export async function loadGuestMessageHistory(weddingId: string) {
   if (!supabase) return { entries: [], error: 'Supabase is not configured.', detail: '' };
 
-  const { data, error } = await supabase
-    .from('guest_message_history')
-    .select(historySelect)
-    .eq('wedding_id', weddingId)
-    .order('sent_at', { ascending: false });
-
-  return error
-    ? { entries: [], error: trackingError(error.message), detail: error.message }
-    : {
-      entries: ((data ?? []) as GuestMessageHistoryRow[]).map(mapHistoryRow),
-      error: '',
-      detail: '',
-    };
+  const entries = new Map<string, GuestMessageHistoryEntry>();
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase
+      .from('guest_message_history')
+      .select(historySelect)
+      .eq('wedding_id', weddingId)
+      .order('sent_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) return { entries: [], error: trackingError(error.message), detail: error.message };
+    const page = (data ?? []) as GuestMessageHistoryRow[];
+    for (const row of page) entries.set(row.id, mapHistoryRow(row));
+    if (page.length < pageSize) return { entries: [...entries.values()], error: '', detail: '' };
+  }
 }
 
 export async function recordGuestMessageSent({

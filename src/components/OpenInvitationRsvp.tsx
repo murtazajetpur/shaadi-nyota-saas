@@ -6,6 +6,7 @@ import type {
   WeddingEvent,
 } from '../data/sampleWeddingData';
 import { getOptimizedAssetPath } from '../data/assetRegistry';
+import { getEventDirectionsUrl } from '../lib/eventDirections';
 import {
   submitSupabaseOpenInvitationRsvp,
   type PublicOpenInvitation,
@@ -248,6 +249,7 @@ export default function OpenInvitationRsvp({
 
   return (
     <section
+      id="invitation-rsvp"
       className={`section-wrapper section-4 rsvp-section personalized-rsvp-section open-invitation-rsvp${backgroundClassName}`}
       style={sectionStyle}
     >
@@ -341,6 +343,8 @@ export default function OpenInvitationRsvp({
                     <div className="rsvp-event-copy">
                       <h3>{event.eventName}</h3>
                       <p>{event.date} - {event.startTime}</p>
+                      {(event.venueName || event.city) && <p>{[event.venueName, event.city].filter(Boolean).join(", ")}</p>}
+                      {getEventDirectionsUrl(event.mapsUrl) && <a className="rsvp-directions" href={getEventDirectionsUrl(event.mapsUrl)} target="_blank" rel="noopener noreferrer">Directions</a>}
                     </div>
                     <div className="rsvp-segmented-control">
                       {(['yes', 'no', 'maybe'] as const).map((status) => (

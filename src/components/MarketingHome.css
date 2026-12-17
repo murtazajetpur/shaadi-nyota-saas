@@ -1098,16 +1098,6 @@
   background: linear-gradient(90deg, #7a1d2c, #c29a4a);
 }
 
-.actions-card button {
-  min-height: 42px;
-  border: 1px solid rgba(158, 116, 45, 0.34);
-  border-radius: 999px;
-  background: rgba(255, 250, 240, 0.85);
-  color: #6b1d28;
-  font: inherit;
-  font-weight: 900;
-}
-
 .link-card code {
   display: block;
   overflow-wrap: anywhere;
@@ -1604,10 +1594,6 @@
   background: rgba(126, 29, 42, 0.055);
 }
 
-.actions-card button {
-  background: rgba(255, 252, 245, 0.9);
-}
-
 .pricing-card {
   border-radius: 26px;
   padding: 1.4rem;
@@ -1656,4 +1642,20 @@
   .template-preview {
     min-height: 350px;
   }
+}
+.marketing-more-examples {
+    margin: 0 auto 24px;
+    max-width: min(1180px, calc(100% - 28px));
+    border: 1px solid #e4d9cd;
+    border-radius: 10px;
+    background: #fffaf5;
+}
+.marketing-more-examples summary {
+    padding: 16px 20px;
+    color: #502d24;
+    font-weight: 700;
+    cursor: pointer;
+}
+.marketing-more-examples[open] summary {
+    border-bottom: 1px solid #e4d9cd;
 }

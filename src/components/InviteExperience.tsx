@@ -45,6 +45,7 @@ function ClassicInviteExperience({
   openInvitation,
   eventsToShow,
   sectionConfig,
+  requirePersonalizedInvite = false,
 }: ClassicInviteExperienceProps) {
   const [heroDone, setHeroDone] = useState(false);
   const [heroStarted, setHeroStarted] = useState(false);
@@ -54,6 +55,9 @@ function ClassicInviteExperience({
   const audioElementId = 'invite-audio-' + data.wedding.slug.replace(/[^a-zA-Z0-9_-]/g, '-');
   const resolvedAudioSrc = resolveAssetPath(data.music.audioSrc);
   const contentReady = previewMode || forceSectionsVisible || heroDone;
+  const canViewPrivateDetails = !requirePersonalizedInvite;
+  const hasEvents = canViewPrivateDetails && eventsToShow.length > 0 && sectionConfig.some((section) => section.type === 'events' && section.enabled);
+  const hasGuestRsvp = canViewPrivateDetails && (personalizedInviteMode || Boolean(openInvitation)) && sectionConfig.some((section) => section.type === 'rsvp' && section.enabled);
   const sectionsMounted = previewMode || forceSectionsVisible || (!data.hero.skipRevealImage && heroStarted) || heroDone;
 
   const handleSkipRevealProgress = useCallback((progress: number) => {
@@ -123,6 +127,15 @@ function ClassicInviteExperience({
         </div>
       )}
 
+      {contentReady && (requirePersonalizedInvite ? (
+        <p className="invite-quick-guidance">Open the personalized link you received to view your events and RSVP.</p>
+      ) : (hasEvents || hasGuestRsvp) && (
+        <nav className="invite-quick-actions" aria-label="Invitation shortcuts">
+          {hasEvents && <a href="#invited-events">View events</a>}
+          {hasGuestRsvp && <a href="#invitation-rsvp">RSVP</a>}
+        </nav>
+      ))}
+
       {sectionsMounted && (
         <WeddingSectionRenderer
           data={data}
@@ -131,6 +144,7 @@ function ClassicInviteExperience({
           weddingId={weddingId}
           guest={guest}
           personalizedInviteMode={personalizedInviteMode}
+          hidePublicRsvpPrompt={requirePersonalizedInvite}
           showStoryScrollPrompt={heroDone && data.hero.skipRevealImage}
           openInvitation={openInvitation}
         />
@@ -198,6 +212,7 @@ export default function InviteExperience({
       guest={guest}
       visibleEvents={visibleEvents}
       personalizedInviteMode={personalizedInviteMode}
+      requirePersonalizedInvite={requirePersonalizedInvite}
       enableResponsiveOpeningVideo={enableResponsiveOpeningVideo}
       previewMode={previewMode}
       previewScrollFrame={previewScrollFrame}

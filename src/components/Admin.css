@@ -217,20 +217,6 @@
     min-width: 0;
 }
 
-.admin-website-controls {
-    min-width: 390px;
-}
-
-.admin-website-controls .admin-action-grid {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 2px;
-}
-
-.admin-website-controls .admin-action-grid button {
-    flex: 0 0 auto;
-}
-
 .admin-action-grid .admin-delete-action {
     margin-inline-start: auto;
     border-color: rgba(151, 47, 47, 0.5);
@@ -321,41 +307,6 @@
     min-width: 86px;
 }
 
-.admin-manage-row td {
-    background: #fbfaf8;
-}
-
-.admin-manage-panel {
-    display: grid;
-    grid-template-columns:
-        minmax(210px, 1.05fr)
-        minmax(230px, 1.15fr)
-        minmax(170px, 0.85fr)
-        minmax(390px, 2fr)
-        minmax(210px, 1.05fr);
-    gap: 12px;
-    align-items: start;
-    min-width: 1260px;
-}
-
-.admin-limit-grid {
-    display: grid;
-    gap: 10px;
-}
-.admin-manage-section {
-    padding: 12px;
-    border: 1px solid rgba(0, 0, 0, 0.08);
-    border-radius: 8px;
-    background: #ffffff;
-}
-
-.admin-manage-section h3 {
-    margin: 0 0 10px;
-    font-size: 0.92rem;
-    font-weight: 600;
-}
-
-
 .admin-danger-button {
     border: 1px solid #972f2f;
     border-radius: 7px;
@@ -393,35 +344,27 @@
     box-shadow: 0 12px 32px rgba(40, 24, 18, 0.24);
 }
 
-.admin-dialog-eyebrow {
-    margin: 0 0 8px;
-    color: #972f2f;
-    font-size: 0.72rem;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-}
-
 .admin-delete-dialog h2 {
     margin: 0;
     font-size: 1.4rem;
 }
 
-.admin-delete-dialog > p:not(.admin-dialog-eyebrow):not(.admin-delete-error) {
-    margin: 12px 0 0;
+.admin-delete-dialog > p:not(.admin-delete-error) {
+    margin: 8px 0 0;
     color: #59504c;
-    line-height: 1.55;
+    font-size: .9rem;
+    line-height: 1.4;
 }
 
 .admin-delete-summary {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    margin: 18px 0;
+    gap: 6px;
+    margin: 12px 0;
 }
 
 .admin-delete-summary div {
-    padding: 10px;
+    padding: 6px;
     border: 1px solid rgba(0, 0, 0, 0.08);
     border-radius: 6px;
     background: #ffffff;
@@ -450,6 +393,7 @@
 
 .admin-delete-confirmation span {
     font-size: 0.84rem;
+    overflow-wrap: anywhere;
 }
 
 .admin-delete-confirmation input {
@@ -472,7 +416,7 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-    margin-top: 20px;
+    margin-top: 12px;
 }
 
 .admin-dialog-actions > button:not(.admin-danger-button) {
@@ -488,35 +432,6 @@
     margin: 8px 0 0;
     color: #8a5d12;
     font-size: 0.82rem;
-}
-
-.admin-summary-list {
-    margin: 0;
-}
-
-.admin-summary-list div {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 5px 0;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-}
-
-.admin-summary-list div:last-child {
-    border-bottom: 0;
-}
-
-.admin-summary-list dt,
-.admin-summary-list dd {
-    margin: 0;
-}
-
-.admin-summary-list dt {
-    color: #666666;
-}
-
-.admin-summary-list dd {
-    font-weight: 600;
 }
 
 .admin-empty-state {
@@ -543,26 +458,300 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .admin-manage-panel {
-        grid-template-columns: 1fr;
-        min-width: 0;
-    }
-    .admin-website-controls {
-        min-width: 0;
-    }
-    .admin-delete-dialog {
-        padding: 18px;
+    .admin-dialog-backdrop {
+        padding: 12px;
     }
 
-    .admin-delete-summary {
-        grid-template-columns: 1fr;
+    .admin-delete-dialog {
+        padding: 12px;
     }
 
     .admin-dialog-actions {
-        flex-direction: column-reverse;
+        flex-wrap: wrap;
     }
 
     .admin-dialog-actions button {
-        width: 100%;
+        min-height: 40px;
     }
+}
+
+.admin-queue {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 18px 0;
+}
+.admin-queue button,
+.admin-account summary {
+    padding: 8px 12px;
+    border: 1px solid #dfd7d1;
+    border-radius: 7px;
+    background: #fff;
+    color: #382b25;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.admin-queue button[aria-pressed="true"] {
+    color: #5f2d26;
+    background: #f4e8df;
+    border-color: #dbbdae;
+}
+.admin-queue button span {
+    margin-left: 3px;
+    font-weight: 400;
+}
+.admin-wedding-link {
+    color: #723627;
+    font-weight: 700;
+}
+.admin-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.admin-next-action,
+.admin-wedding-dialog header button {
+    padding: 6px 9px;
+    border: 1px solid #d8c2b1;
+    border-radius: 6px;
+    background: #f9f0e9;
+    color: #623226;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.admin-wedding-dialog {
+    width: min(630px, calc(100% - 24px));
+    max-width: none;
+    max-height: calc(100dvh - 16px);
+    margin: auto;
+    padding: 0;
+    overflow: auto;
+    border: 1px solid var(--work-line);
+    border-radius: 12px;
+    color: var(--work-ink);
+    background: var(--work-paper);
+}
+
+.admin-wedding-dialog::backdrop {
+    background: #20171566;
+}
+
+.admin-wedding-dialog header {
+    display: flex;
+    justify-content: space-between;
+    align-items: start;
+    gap: 10px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--work-line);
+}
+
+.admin-wedding-dialog header h2 {
+    margin: 0;
+    font-size: 1.2rem;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.admin-wedding-dialog header p {
+    margin: 2px 0 0;
+    color: var(--work-muted);
+    font-size: .85rem;
+}
+
+.admin-wedding-dialog header button {
+    min-height: 42px;
+    flex: none;
+}
+
+
+.admin-settings-content {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    padding: 12px 16px 14px;
+}
+
+.admin-settings-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr));
+    gap: 7px 9px;
+    align-items: end;
+}
+
+.admin-settings-content .admin-inline-field {
+    min-width: 0;
+    gap: 4px;
+}
+
+.admin-settings-content .admin-inline-field span {
+    color: var(--work-muted);
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: .81rem;
+}
+
+.admin-settings-content :is(input, select) {
+    min-width: 0;
+    min-height: 38px;
+    padding: 6px 8px;
+}
+
+.admin-settings-note {
+    margin: 0;
+    color: var(--work-muted);
+    font-size: .82rem;
+    line-height: 1.35;
+}
+
+.admin-settings-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.admin-settings-group {
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: 5px;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--work-line);
+    border-radius: var(--work-radius);
+}
+
+.admin-settings-group h3 {
+    font-size: .85rem;
+}
+
+.admin-settings-group .admin-status-badge {
+    white-space: normal;
+}
+
+.admin-settings-group .admin-action-grid button {
+    min-height: 36px;
+}
+
+.admin-settings-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 5px 10px;
+    padding-top: 5px;
+    border-top: 1px solid var(--work-line);
+}
+
+.admin-settings-footer .admin-website-links {
+    align-items: center;
+    margin: 0;
+    padding: 0;
+    gap: 4px 10px;
+    border: 0;
+}
+
+.admin-settings-footer .admin-delete-action {
+    min-height: 36px;
+    padding: 4px 0;
+    border: 0;
+    color: #962e35;
+    background: transparent;
+    font: 600 .84rem/1.2 var(--font-secondary);
+    cursor: pointer;
+}
+
+.admin-settings-footer .admin-delete-action:hover {
+    text-decoration: underline;
+}
+
+@media (max-width: 540px) {
+    .admin-wedding-dialog {
+        width: calc(100% - 16px);
+    }
+
+    .admin-wedding-dialog header {
+        padding: 8px 10px;
+    }
+
+    .admin-wedding-dialog header h2 {
+        font-size: 1.05rem;
+    }
+
+    .admin-settings-group .admin-status-badge {
+        padding-inline: 6px;
+    }
+
+    .admin-settings-controls {
+        grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+    }
+
+    .admin-settings-group .admin-action-grid {
+        gap: 4px;
+    }
+
+    .admin-settings-group .admin-action-grid button {
+        padding-inline: 6px;
+        font-size: .8rem;
+    }
+
+    .admin-settings-content {
+        gap: 7px;
+        padding: 9px 10px;
+    }
+
+    .admin-settings-fields {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .admin-settings-plan {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 540px) and (max-height: 520px) {
+    .admin-wedding-dialog header {
+        padding-block: 5px;
+    }
+
+    .admin-settings-content {
+        gap: 4px;
+        padding-block: 6px;
+    }
+
+    .admin-settings-fields {
+        row-gap: 5px;
+    }
+
+    .admin-settings-group {
+        gap: 4px;
+        padding-block: 6px;
+    }
+
+    .admin-settings-group .admin-status-badge {
+        padding-block: 3px;
+    }
+
+    .admin-settings-footer {
+        row-gap: 3px;
+        padding-top: 3px;
+    }
+}
+
+.admin-account {
+    z-index: 2;
+    position: relative;
+}
+.admin-account div {
+    display: grid;
+    gap: 6px;
+    position: absolute;
+    right: 0;
+    top: 100%;
+    min-width: 140px;
+    padding: 9px;
+    background: #fff;
+    border: 1px solid #ded5cc;
+    border-radius: 6px;
 }

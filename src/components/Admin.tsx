@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import './Admin.css';
+import { RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
     activePackageTypes,
@@ -28,6 +29,8 @@ type WebsiteStatus = 'draft' | 'published' | 'suspended';
 type PaymentFilter = 'all' | PaymentStatus;
 type WebsiteStatusFilter = 'all' | WebsiteStatus;
 type AdminDataSource = 'supabase' | 'mock';
+
+type SettingsFocus = "payment" | "website" | null;
 
 interface SupabaseWeddingRow {
     id: string;
@@ -238,6 +241,12 @@ const formatDate = (value: string | null) => {
     return new Date(value).toLocaleDateString();
 };
 
+function showSettingsDialog(dialog: HTMLDialogElement | null) {
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    dialog.querySelector<HTMLButtonElement>('[data-settings-focus]')?.focus({ preventScroll: true });
+}
+
 export default function Admin({ authNotice }: { authNotice?: string }) {
     const { user, profile, isConfigured, signOut } = useAuth();
     const userId = user?.id;
@@ -249,8 +258,11 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
     const [devWarning, setDevWarning] = useState('');
     const [isLoadingWeddings, setIsLoadingWeddings] = useState(false);
     const [expandedSlug, setExpandedSlug] = useState<string | null>(null);
+    const [settingsFocus, setSettingsFocus] = useState<SettingsFocus>(null);
+    const [queue, setQueue] = useState<'all' | 'review' | 'publish' | 'live'>('all');
     const [searchQuery, setSearchQuery] = useState('');
     const [planFilter, setPlanFilter] = useState<'all' | PackageType>('all');
+    const [showAdminFilters, setShowAdminFilters] = useState(false);
     const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('all');
     const [websiteStatusFilter, setWebsiteStatusFilter] = useState<WebsiteStatusFilter>('all');
     const [weddingPendingDeletion, setWeddingPendingDeletion] = useState<AdminWeddingRecord | null>(null);
@@ -363,11 +375,11 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
         }
     }, [dataSource, mockWeddings, rsvpResponses]);
 
-    const summaries = useMemo(() => adminWeddings, [adminWeddings]);
-
+    const needsReview = (wedding: AdminWeddingRecord) => wedding.paymentStatus === 'manual_pending' || wedding.paymentStatus === 'ref_pending';
+    const readyToPublish = (wedding: AdminWeddingRecord) => wedding.paymentStatus === 'paid' && wedding.websiteStatus === 'draft';
     const filteredSummaries = useMemo(() => {
         const query = searchQuery.trim().toLowerCase();
-        return summaries.filter((wedding) => {
+        return adminWeddings.filter((wedding) => {
             const matchesSearch = !query || [wedding.displayName, wedding.slug].some((value) => (
                 value.toLowerCase().includes(query)
             ));
@@ -375,9 +387,11 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
             const matchesPayment = paymentFilter === 'all' || wedding.paymentStatus === paymentFilter;
             const matchesWebsiteStatus = websiteStatusFilter === 'all' || wedding.websiteStatus === websiteStatusFilter;
 
-            return matchesSearch && matchesPlan && matchesPayment && matchesWebsiteStatus;
+            const matchesQueue = queue === 'all' || (queue === 'review' && needsReview(wedding))
+                || (queue === 'publish' && readyToPublish(wedding)) || (queue === 'live' && wedding.websiteStatus === 'published');
+            return matchesQueue && matchesSearch && matchesPlan && matchesPayment && matchesWebsiteStatus;
         });
-    }, [paymentFilter, planFilter, searchQuery, summaries, websiteStatusFilter]);
+    }, [adminWeddings, paymentFilter, planFilter, queue, searchQuery, websiteStatusFilter]);
 
     const persistMockWeddings = (nextWeddings: SampleWeddingData[]) => {
         setMockWeddings(nextWeddings);
@@ -608,13 +622,18 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
         setSaveStatus('Refreshed fallback data');
     };
 
+    const selectedWedding = adminWeddings.find((wedding) => wedding.slug === expandedSlug);
+
+    function openWeddingSettings(wedding: AdminWeddingRecord, focus: SettingsFocus = null) {
+        setSettingsFocus(focus);
+        setExpandedSlug(wedding.slug);
+    }
+
     const handleLogout = async () => {
         await signOut();
         window.location.href = '/login';
     };
 
-    const totalGuests = summaries.reduce((total, wedding) => total + (wedding.invitedCount ?? 0), 0);
-    const totalResponses = summaries.reduce((total, wedding) => total + (wedding.responseCount ?? 0), 0);
 
     return (
         <main className="admin-page">
@@ -622,46 +641,35 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                 <div className="admin-header">
                     <div>
                         <p className="admin-eyebrow">Shaadi Nyota</p>
-                        <h1>Admin Panel</h1>
-                        <p>Manual package, payment, and publishing controls.</p>
-                        {user?.email && <p className="admin-auth-user">{user.email}</p>}
-                        {(authNotice || devWarning) && <p className="admin-auth-notice">{authNotice || devWarning}</p>}
-                        {dataSource === 'supabase' && (
-                            <p className="admin-data-note">Wedding, guest, event, and RSVP counts are loaded from Supabase.</p>
-                        )}
+                        <h1>Weddings</h1>
+                        <p>Review payments, publish websites, and support couples.</p>
+                        {authNotice && <p className="admin-auth-notice" role="status">{authNotice}</p>}
                     </div>
                     <div className="admin-header-actions">
-                        <span>{isLoadingWeddings ? 'Loading...' : saveStatus}</span>
-                        <button type="button" onClick={refreshData}>
-                            {dataSource === 'supabase' ? 'Refresh Data' : 'Refresh Fallback Data'}
+                        <span role="status">{isLoadingWeddings ? 'Loading…' : saveStatus === 'Loaded from Supabase' ? '' : saveStatus}</span>
+                        <button type="button" onClick={refreshData} disabled={isLoadingWeddings}>
+                            <RefreshCw size={15} aria-hidden="true" /> Refresh
                         </button>
-                        {isConfigured && <button type="button" onClick={handleLogout}>Logout</button>}
+                        {isConfigured && (
+                            <details className="admin-account"><summary>Account</summary><div><small>{user?.email}</small><button type="button" onClick={handleLogout}>Sign out</button></div></details>
+                        )}
                     </div>
                 </div>
 
-                <div className="admin-summary-grid">
-                    <InfoCard label="Total Weddings" value={String(summaries.length)} />
-                    <InfoCard
-                        label="Live Websites"
-                        value={String(summaries.filter((summary) => summary.websiteStatus === 'published').length)}
-                    />
-                    <InfoCard
-                        label="Payment Requests"
-                        value={String(summaries.filter((summary) => (
-                            summary.paymentStatus === 'manual_pending' || summary.paymentStatus === 'ref_pending'
-                        )).length)}
-                    />
-                    <InfoCard
-                        label="Total Guests"
-                        value={String(totalGuests)}
-                    />
-                    <InfoCard
-                        label="RSVP Responses"
-                        value={String(totalResponses)}
-                    />
-                </div>
+                <nav className="admin-queue" aria-label="Wedding queue">
+                    {([
+                        ['all', 'All weddings', adminWeddings.length],
+                        ['review', 'Needs payment review', adminWeddings.filter(needsReview).length],
+                        ['publish', 'Ready to publish', adminWeddings.filter(readyToPublish).length],
+                        ['live', 'Live', adminWeddings.filter((item) => item.websiteStatus === 'published').length],
+                    ] as const).map(([id, label, count]) => (
+                        <button key={id} type="button" aria-pressed={queue === id} onClick={() => setQueue(id)}>
+                            {label} <span>{count}</span>
+                        </button>
+                    ))}
+                </nav>
 
-                <div className="admin-filters">
+                <div className={"admin-filters" + (showAdminFilters ? " admin-filters-expanded" : "")}>
                     <label>
                         <span>Search</span>
                         <input
@@ -670,7 +678,17 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                             placeholder="Couple name or website address"
                         />
                     </label>
-                    <label>
+                    <button
+                        className="admin-filter-toggle"
+                        type="button"
+                        aria-expanded={showAdminFilters}
+                        aria-controls="admin-plan-filter admin-payment-filter admin-website-filter"
+                        onClick={() => setShowAdminFilters((current) => !current)}
+                    >
+                        <SlidersHorizontal size={15} aria-hidden="true" /> Filters
+                        {(planFilter !== "all" || paymentFilter !== "all" || websiteStatusFilter !== "all") && <span className="admin-filter-active">Active</span>}
+                    </button>
+                    <label className="admin-advanced-filter" id="admin-plan-filter">
                         <span>Plan</span>
                         <select value={planFilter} onChange={(event) => setPlanFilter(event.target.value as 'all' | PackageType)}>
                             <option value="all">All plans</option>
@@ -679,7 +697,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                             ))}
                         </select>
                     </label>
-                    <label>
+                    <label className="admin-advanced-filter" id="admin-payment-filter">
                         <span>Payment</span>
                         <select value={paymentFilter} onChange={(event) => setPaymentFilter(event.target.value as PaymentFilter)}>
                             <option value="all">All payment</option>
@@ -689,7 +707,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                             <option value="paid">{paymentStatusLabels.paid}</option>
                         </select>
                     </label>
-                    <label>
+                    <label className="admin-advanced-filter" id="admin-website-filter">
                         <span>Website</span>
                         <select
                             value={websiteStatusFilter}
@@ -704,197 +722,157 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                 </div>
 
                 <div className="admin-table-wrap">
-                    <table className="admin-table">
+                    <table className="admin-table" role="table" aria-label="Weddings">
                         <thead>
                             <tr>
-                                <th>Couple</th>
-                                <th>Website Address</th>
-                                <th>Plan</th>
-                                <th>Payment</th>
-                                <th>Website Status</th>
-                                <th>Created</th>
-                                <th>Guests</th>
-                                <th>RSVPs</th>
-                                <th>Actions</th>
+                                <th scope="col">Couple</th>
+                                <th scope="col">Plan</th>
+                                <th scope="col">Payment</th>
+                                <th scope="col">Website</th>
+                                <th scope="col">Guest activity</th>
+                                <th scope="col">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             {filteredSummaries.map((wedding) => (
-                                <Fragment key={wedding.id}>
-                                    <tr className={wedding.paymentStatus === 'manual_pending' || wedding.paymentStatus === 'ref_pending' ? 'admin-payment-request-row' : undefined}>
-                                        <td>
-                                            <strong>{wedding.displayName}</strong>
-                                            <small>{wedding.pageTitle}</small>
-                                        </td>
-                                        <td><code>{wedding.slug}</code></td>
-                                        <td>
-                                            <StatusBadge tone="plan">{getPackageDisplayLabel(wedding.packageType)}</StatusBadge>
-                                            <small className="admin-plan-price">{packageDetails[wedding.packageType].priceLabel}</small>
-                                        </td>
-                                        <td><StatusBadge tone={wedding.paymentStatus}>{paymentStatusLabels[wedding.paymentStatus]}</StatusBadge></td>
-                                        <td><StatusBadge tone={wedding.websiteStatus}>{wedding.websiteStatus}</StatusBadge></td>
-                                        <td>{formatDate(wedding.createdAt)}</td>
-                                        <td>{wedding.guestCount ?? 0} families / {wedding.invitedCount ?? 0} invited</td>
-                                        <td>{wedding.responseCount ?? 0}</td>
-                                        <td>
-                                            <button
-                                                className="admin-manage-btn"
-                                                type="button"
-                                                onClick={() => setExpandedSlug(expandedSlug === wedding.slug ? null : wedding.slug)}
-                                            >
-                                                {expandedSlug === wedding.slug ? 'Close' : 'Manage'}
-                                            </button>
-                                        </td>
-                                    </tr>
-                                    {expandedSlug === wedding.slug && (
-                                        <tr className="admin-manage-row">
-                                            <td colSpan={9}>
-                                                <div className="admin-manage-panel">
-                                                    <div className="admin-manage-section">
-                                                        <h3>Change Plan</h3>
-                                                        <label className="admin-inline-field">
-                                                            <span>Plan</span>
-                                                            <select
-                                                                value={wedding.packageType}
-                                                                onChange={(event) => changePlan(wedding, event.target.value as PackageType)}
-                                                            >
-                                                                {getAdminPackageOptions(wedding.packageType).map((packageType) => (
-                                                                    <option key={packageType} value={packageType}>
-                                                                        {packageDisplayLabels[packageType]} · {packageDetails[packageType].priceLabel}
-                                                                    </option>
-                                                                ))}
-                                                            </select>
-                                                        </label>
-                                                    </div>
-
-                                                    <div className="admin-manage-section">
-                                                        <h3>Guest Capacity</h3>
-                                                        <p className="admin-helper-text">
-                                                            Current usage: {wedding.guestCount ?? 0} guest entries and {wedding.invitedCount ?? 0} people.
-                                                        </p>
-                                                        <div className="admin-limit-grid">
-                                                            <label className="admin-inline-field">
-                                                                <span>Guest entry limit</span>
-                                                                <input
-                                                                    key={`${wedding.id}-guest-limit-${wedding.guestRecordLimit}`}
-                                                                    type="number"
-                                                                    min={Math.max(1, wedding.guestCount ?? 0)}
-                                                                    max={MAX_GUEST_RECORD_LIMIT}
-                                                                    defaultValue={wedding.guestRecordLimit}
-                                                                    onBlur={(event) => changeGuestCapacity(wedding, 'guestRecordLimit', Number(event.target.value))}
-                                                                />
-                                                            </label>
-                                                            <label className="admin-inline-field">
-                                                                <span>Total people limit</span>
-                                                                <input
-                                                                    key={`${wedding.id}-invitee-limit-${wedding.inviteeLimit}`}
-                                                                    type="number"
-                                                                    min={Math.max(1, wedding.invitedCount ?? 0)}
-                                                                    max={MAX_INVITEE_LIMIT}
-                                                                    defaultValue={wedding.inviteeLimit}
-                                                                    onBlur={(event) => changeGuestCapacity(wedding, 'inviteeLimit', Number(event.target.value))}
-                                                                />
-                                                            </label>
-                                                        </div>
-                                                        <p className="admin-helper-text">Couples cannot increase these limits themselves.</p>
-                                                    </div>
-                                                    <div className="admin-manage-section">
-                                                        <h3>Payment Controls</h3>
-                                                        <div className="admin-action-grid">
-                                                            {wedding.paymentStatus !== 'paid' ? (
-                                                                <button type="button" onClick={() => markPaid(wedding)}>
-                                                                    {wedding.paymentStatus === 'manual_pending' || wedding.paymentStatus === 'ref_pending' ? 'Verify Payment' : 'Mark Paid'}
-                                                                </button>
-                                                            ) : (
-                                                                <button type="button" onClick={() => markUnpaid(wedding)}>Mark Unpaid</button>
-                                                            )}
-                                                        </div>
-                                                        {(wedding.paymentStatus === 'manual_pending' || wedding.paymentStatus === 'ref_pending') && (
-                                                            <p className="admin-helper-text">Payment verification has been requested by the couple.</p>
-                                                        )}
-                                                    </div>
-
-                                                    <div className="admin-manage-section admin-website-controls">
-                                                        <h3>Website Controls</h3>
-                                                        <div className="admin-action-grid">
-                                                            {wedding.websiteStatus === 'draft' && (
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={wedding.paymentStatus !== 'paid'}
-                                                                    title={wedding.paymentStatus !== 'paid' ? 'Mark payment as paid before publishing' : undefined}
-                                                                    onClick={() => publishWedding(wedding)}
-                                                                >
-                                                                    Publish
-                                                                </button>
-                                                            )}
-                                                            {wedding.websiteStatus === 'published' && (
-                                                                <>
-                                                                    <button type="button" onClick={() => unpublishWedding(wedding)}>Unpublish</button>
-                                                                    <button type="button" onClick={() => suspendWedding(wedding)}>Suspend</button>
-                                                                </>
-                                                            )}
-                                                            {wedding.websiteStatus === 'suspended' && (
-                                                                <button type="button" onClick={() => restoreWebsite(wedding)}>Restore Website</button>
-                                                            )}
-                                                            <button
-                                                                className="admin-delete-action"
-                                                                type="button"
-                                                                title="Permanently delete this wedding"
-                                                                onClick={() => openDeleteWedding(wedding)}
-                                                            >
-                                                                Delete
-                                                            </button>
-                                                        </div>
-                                                        <div className="admin-website-links">
-                                                            <a href={`/${wedding.slug}`} target="_blank" rel="noreferrer">Open Website</a>
-                                                            <a href={`/admin/weddings/${wedding.id}`} target="_blank" rel="noreferrer">View/Edit Wedding</a>
-                                                            <a href="/dashboard" target="_blank" rel="noreferrer">View RSVP</a>
-                                                        </div>
-                                                        {wedding.websiteStatus === 'draft' && wedding.paymentStatus !== 'paid' && (
-                                                            <p className="admin-helper-text">Mark payment as paid before publishing.</p>
-                                                        )}
-                                                    </div>
-
-                                                    <div className="admin-manage-section">
-                                                        <h3>Summary</h3>
-                                                        <dl className="admin-summary-list">
-                                                            <div>
-                                                                <dt>Template</dt>
-                                                                <dd>{getThemeDisplayLabel(wedding.themeKey)}</dd>
-                                                            </div>
-                                                            <div>
-                                                                <dt>Events</dt>
-                                                                <dd>{wedding.eventCount ?? 'Not migrated'}</dd>
-                                                            </div>
-                                                            <div>
-                                                                <dt>Families</dt>
-                                                                <dd>{wedding.guestCount ?? 0}</dd>
-                                                            </div>
-                                                            <div>
-                                                                <dt>Total Invited</dt>
-                                                                <dd>{wedding.invitedCount ?? 0}</dd>
-                                                            </div>
-                                                            <div>
-                                                                <dt>RSVP Responses</dt>
-                                                                <dd>{wedding.responseCount ?? 0}</dd>
-                                                            </div>
-                                                        </dl>
-                                                    </div>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    )}
-                                </Fragment>
+                                <tr key={wedding.id} className={"admin-wedding-row" + (needsReview(wedding) ? " admin-payment-request-row" : "")}>
+                                    <td className="admin-couple-cell">
+                                        <a className="admin-wedding-link" href={'/admin/weddings/' + wedding.id}>{wedding.displayName}</a>
+                                        <small>{wedding.slug}</small>
+                                    </td>
+                                    <td data-label="Plan">
+                                        <StatusBadge tone="plan">{getPackageDisplayLabel(wedding.packageType)}</StatusBadge>
+                                        <small className="admin-plan-price">{packageDetails[wedding.packageType].priceLabel}</small>
+                                    </td>
+                                    <td data-label="Payment"><StatusBadge tone={wedding.paymentStatus}>{paymentStatusLabels[wedding.paymentStatus]}</StatusBadge></td>
+                                    <td data-label="Website"><StatusBadge tone={wedding.websiteStatus}>{wedding.websiteStatus === 'published' ? 'Live' : wedding.websiteStatus === 'suspended' ? 'Suspended' : 'Draft'}</StatusBadge><small>Created {formatDate(wedding.createdAt)}</small></td>
+                                    <td data-label="Activity" className="admin-activity-cell">{wedding.guestCount ?? 0} families · {wedding.invitedCount ?? 0} invited<small>{wedding.responseCount ?? 0} RSVPs</small></td>
+                                    <td className="admin-actions-cell">
+                                        <div className="admin-row-actions">
+                                            {needsReview(wedding) && <button type="button" className="admin-next-action" onClick={() => openWeddingSettings(wedding, "payment")}>Review payment</button>}
+                                            {readyToPublish(wedding) && <button type="button" className="admin-next-action" onClick={() => openWeddingSettings(wedding, "website")}>Review publish</button>}
+                                            <button className="admin-manage-btn" type="button" onClick={() => openWeddingSettings(wedding)} aria-label={'Settings for ' + wedding.displayName}>Settings</button>
+                                        </div>
+                                    </td>
+                                </tr>
                             ))}
                         </tbody>
                     </table>
                     {filteredSummaries.length === 0 && (
                         <p className="admin-empty-state">
-                            {summaries.length === 0 ? 'No weddings found. Create your first wedding.' : 'No weddings match these filters.'}
+                            {adminWeddings.length === 0 ? 'No weddings found. Create your first wedding.' : 'No weddings match these filters.'}
                         </p>
                     )}
                 </div>
+                {devWarning && <details className="admin-data-details"><summary>Data details</summary><p>{devWarning}</p></details>}
             </section>
+            {selectedWedding && (
+                <dialog className="admin-wedding-dialog" aria-labelledby="wedding-settings-title"
+                    ref={showSettingsDialog}
+                    onClose={() => setExpandedSlug(null)}>
+                    <header>
+                        <div>
+                            <h2 id="wedding-settings-title">{selectedWedding.displayName}</h2>
+                            <p>Wedding settings</p>
+                        </div>
+                        <button type="button" onClick={(event) => event.currentTarget.closest("dialog")?.close()}>Close</button>
+                    </header>
+                    <div className="admin-settings-content">
+                        <div className="admin-settings-fields">
+                            <label className="admin-inline-field admin-settings-plan">
+                                <span>Plan</span>
+                                <select value={selectedWedding.packageType}
+                                    onChange={(event) => changePlan(selectedWedding, event.target.value as PackageType)}>
+                                    {getAdminPackageOptions(selectedWedding.packageType).map((packageType) => (
+                                        <option key={packageType} value={packageType}>
+                                            {packageDisplayLabels[packageType]} · {packageDetails[packageType].priceLabel}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            <label className="admin-inline-field">
+                                <span>Guest entry limit</span>
+                                <input key={selectedWedding.id + "-guest-limit-" + selectedWedding.guestRecordLimit}
+                                    type="number"
+                                    min={Math.max(1, selectedWedding.guestCount ?? 0)}
+                                    max={MAX_GUEST_RECORD_LIMIT}
+                                    defaultValue={selectedWedding.guestRecordLimit}
+                                    onBlur={(event) => changeGuestCapacity(selectedWedding, "guestRecordLimit", Number(event.target.value))}
+                                />
+                            </label>
+                            <label className="admin-inline-field">
+                                <span>Total people limit</span>
+                                <input key={selectedWedding.id + "-invitee-limit-" + selectedWedding.inviteeLimit}
+                                    type="number"
+                                    min={Math.max(1, selectedWedding.invitedCount ?? 0)}
+                                    max={MAX_INVITEE_LIMIT}
+                                    defaultValue={selectedWedding.inviteeLimit}
+                                    onBlur={(event) => changeGuestCapacity(selectedWedding, "inviteeLimit", Number(event.target.value))}
+                                />
+                            </label>
+                        </div>
+                        <p className="admin-settings-note">
+                            In use: {selectedWedding.guestCount ?? 0} guest entries · {selectedWedding.invitedCount ?? 0} people
+                        </p>
+                        <div className="admin-settings-controls">
+                            <section className="admin-settings-group" aria-label="Payment">
+                                <h3>Payment</h3>
+                                <StatusBadge tone={selectedWedding.paymentStatus}>{paymentStatusLabels[selectedWedding.paymentStatus]}</StatusBadge>
+                                <div className="admin-action-grid">
+                                    {selectedWedding.paymentStatus === "paid" ? (
+                                        <button type="button" onClick={() => markUnpaid(selectedWedding)}>Mark unpaid</button>
+                                    ) : (
+                                        <button type="button" data-settings-focus={settingsFocus === "payment" ? "" : undefined}
+                                            onClick={() => markPaid(selectedWedding)}>
+                                            {needsReview(selectedWedding) ? "Verify payment" : "Mark paid"}
+                                        </button>
+                                    )}
+                                </div>
+                            </section>
+                            <section className="admin-settings-group" aria-label="Website">
+                                <h3>Website</h3>
+                                <StatusBadge tone={selectedWedding.websiteStatus}>{selectedWedding.websiteStatus === "published" ? "Live" : selectedWedding.websiteStatus === "suspended" ? "Suspended" : "Draft"}</StatusBadge>
+                                <div className="admin-action-grid">
+                                    {selectedWedding.websiteStatus === "draft" && (
+                                        <button type="button" disabled={!readyToPublish(selectedWedding)}
+                                            data-settings-focus={settingsFocus === "website" ? "" : undefined} onClick={() => publishWedding(selectedWedding)}>
+                                            Publish
+                                        </button>
+                                    )}
+                                    {selectedWedding.websiteStatus === "published" && (
+                                        <>
+                                            <button type="button" onClick={() => unpublishWedding(selectedWedding)}>Unpublish</button>
+                                            <button type="button" onClick={() => suspendWedding(selectedWedding)}>Suspend</button>
+                                        </>
+                                    )}
+                                    {selectedWedding.websiteStatus === "suspended" && (
+                                        <button type="button" onClick={() => restoreWebsite(selectedWedding)}>Restore</button>
+                                    )}
+                                </div>
+                                {!readyToPublish(selectedWedding) && selectedWedding.websiteStatus === "draft" && (
+                                    <p className="admin-settings-note">Verify payment to publish.</p>
+                                )}
+                            </section>
+                        </div>
+                        <div className="admin-settings-footer">
+                            <div className="admin-website-links">
+                                <a href={"/" + selectedWedding.slug} target="_blank" rel="noreferrer">Open website</a>
+                                <a href={"/admin/weddings/" + selectedWedding.id} target="_blank" rel="noreferrer">Edit wedding</a>
+                                <a href={"/admin/weddings/" + selectedWedding.id + "?section=rsvp"}>View RSVPs</a>
+                            </div>
+                            <button className="admin-delete-action" type="button"
+                                onClick={() => {
+                                    setExpandedSlug(null);
+                                    openDeleteWedding(selectedWedding);
+                                }}>Delete wedding</button>
+                        </div>
+                        <p className="admin-settings-note">
+                            {getThemeDisplayLabel(selectedWedding.themeKey)} · {selectedWedding.eventCount == null
+                                ? "Event count unavailable" : selectedWedding.eventCount + (selectedWedding.eventCount === 1 ? " event" : " events")}
+                        </p>
+                    </div>
+                </dialog>
+            )}
             {weddingPendingDeletion && (
                 <div className="admin-dialog-backdrop" role="presentation" onMouseDown={(event) => {
                     if (event.target === event.currentTarget) closeDeleteWedding();
@@ -905,10 +883,9 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                         aria-modal="true"
                         aria-labelledby="admin-delete-wedding-title"
                     >
-                        <p className="admin-dialog-eyebrow">Permanent action</p>
                         <h2 id="admin-delete-wedding-title">Delete {weddingPendingDeletion.displayName}?</h2>
                         <p>
-                            This immediately removes the wedding website and all wedding-owned data. The couple account remains available, but this action cannot be undone.
+                            This permanently deletes the wedding and its data. The couple’s account stays active.
                         </p>
                         <dl className="admin-delete-summary">
                             <div><dt>Events</dt><dd>{weddingPendingDeletion.eventCount ?? 0}</dd></div>
@@ -934,7 +911,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                                 disabled={isDeletingWedding || deleteConfirmation.trim() !== weddingPendingDeletion.slug}
                                 onClick={() => void confirmDeleteWedding()}
                             >
-                                {isDeletingWedding ? 'Deleting...' : 'Permanently Delete Wedding'}
+                                {isDeletingWedding ? 'Deleting...' : 'Delete permanently'}
                             </button>
                         </div>
                     </section>
@@ -944,14 +921,6 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
     );
 }
 
-function InfoCard({ label, value }: { label: string; value: string }) {
-    return (
-        <div className="admin-info-card">
-            <span>{label}</span>
-            <strong>{value}</strong>
-        </div>
-    );
-}
 
 function StatusBadge({
     children,

@@ -1,0 +1,1488 @@
+/* Shared presentation for signed-in workspaces. The invitation canvas has its own theme. */
+.dashboard-page,
+.admin-page {
+    --work-paper: #fff;
+    --work-canvas: #f7f6f4;
+    --work-soft: #f1efed;
+    --work-line: #e5e0dd;
+    --work-edge: #d5cbc6;
+    --work-ink: #292228;
+    --work-muted: #62595d;
+    --work-accent: #733547;
+    --work-active: #f3e8ec;
+    --work-success: #356449;
+    --work-radius: 8px;
+    --work-gutter: clamp(16px, 2.6vw, 38px);
+    background: var(--work-canvas);
+    color: var(--work-ink);
+}
+
+.dashboard-page {
+    grid-template-columns: minmax(204px, 224px) minmax(0, 1fr);
+}
+
+.dashboard-sidebar {
+    gap: 24px;
+    padding: 22px 14px 14px;
+    border-color: var(--work-line);
+    background: var(--work-paper);
+}
+
+.workspace-identity {
+    display: grid;
+    grid-template-columns: 1fr;
+    justify-items: start;
+    gap: 6px;
+    padding: 0 10px 16px;
+    border-bottom: 1px solid var(--work-line);
+}
+
+.workspace-brand {
+    color: var(--work-accent);
+    font-size: .9rem;
+    letter-spacing: -.01em;
+}
+
+.workspace-breadcrumb {
+    color: var(--work-muted);
+    font-size: .82rem;
+    text-underline-offset: 3px;
+}
+
+.dashboard-sidebar .workspace-identity h1 {
+    margin: 4px 0 0;
+    font-size: 1.125rem;
+    font-weight: 650;
+    line-height: 1.3;
+}
+
+.workspace-identity .dashboard-live-status {
+    margin: 0;
+    padding: 2px 7px;
+    font-size: .75rem;
+}
+
+.dashboard-sidebar .dashboard-tabs {
+    gap: 4px;
+}
+
+.dashboard-sidebar .dashboard-tabs > button {
+    display: flex;
+    gap: 9px;
+    justify-content: flex-start;
+    min-height: 42px;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--work-radius);
+    color: var(--work-muted);
+    background: transparent;
+    text-align: left;
+    font-size: .88rem;
+    font-weight: 550;
+}
+
+.dashboard-sidebar .dashboard-tabs > button svg {
+    flex: none;
+}
+
+.dashboard-sidebar .dashboard-tabs > button:hover,
+.workspace-account summary:hover {
+    background: var(--work-soft);
+    color: var(--work-ink);
+}
+
+.dashboard-sidebar .dashboard-tabs > button.active {
+    color: var(--work-accent);
+    background: var(--work-active);
+    border-color: var(--work-active);
+    font-weight: 700;
+}
+
+.workspace-nav-short {
+    display: none;
+}
+
+.workspace-nav-lock {
+    margin-inline-start: auto;
+}
+
+.workspace-account {
+    border-color: var(--work-line);
+}
+
+.workspace-account summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 4px 10px;
+    border-radius: var(--work-radius);
+    color: var(--work-muted);
+    list-style: none;
+}
+
+.dashboard-content {
+    min-width: 0;
+    padding: 0 var(--work-gutter) 60px;
+}
+
+.workspace-toolbar {
+    min-height: 58px;
+    margin: 0 0 22px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--work-line);
+}
+
+.workspace-save-status {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    color: var(--work-muted);
+    font-size: .83rem;
+    font-weight: 550;
+}
+
+.workspace-save-status::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--work-success);
+}
+
+.workspace-save-status[data-state="unsaved"]::before {
+    background: #a86124;
+}
+
+.dashboard-content > .dashboard-panel:not(.preview-panel) {
+    padding: 22px 24px;
+    border: 1px solid var(--work-line);
+    border-radius: 12px;
+    background: var(--work-paper);
+    box-shadow: none;
+}
+
+.dashboard-content > .dashboard-panel > .dashboard-panel-header,
+.invitation-management-header {
+    margin: 0 0 16px;
+}
+
+.dashboard-content > .dashboard-panel:not(.preview-panel) > .dashboard-panel-header h2,
+.admin-header h1 {
+    margin: 0;
+    color: var(--work-ink);
+    font: 650 1.75rem/1.2 var(--font-secondary);
+    letter-spacing: -.025em;
+}
+
+.dashboard-panel-header h2 + p,
+.invitation-management-header h2 + p,
+.admin-header p:not(.admin-eyebrow, .admin-auth-notice) {
+    margin: 4px 0 0;
+    color: var(--work-muted);
+    font-size: .88rem;
+    line-height: 1.45;
+}
+
+.dashboard-sidebar :is(a, button, summary):focus-visible,
+.dashboard-content :is(a, button, summary, input, select):focus-visible,
+.admin-page :is(a, button, summary, input, select):focus-visible {
+    outline: 2px solid var(--work-accent);
+    outline-offset: 2px;
+}
+
+.dashboard-content .dashboard-primary-btn,
+.admin-header-actions > button,
+.admin-header-actions .admin-account summary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 7px 12px;
+    border-radius: var(--work-radius);
+    font: 600 .88rem/1.25 var(--font-secondary);
+}
+
+.dashboard-content .dashboard-primary-btn:not(.secondary) {
+    border-color: var(--work-accent);
+    background: var(--work-accent);
+    color: #fff;
+}
+
+.dashboard-content .dashboard-primary-btn:not(.secondary):enabled:hover {
+    background: #5c2838;
+}
+
+.dashboard-content .dashboard-primary-btn.secondary,
+.admin-header-actions > button,
+.admin-header-actions .admin-account summary {
+    border: 1px solid var(--work-edge);
+    background: var(--work-paper);
+    color: var(--work-ink);
+}
+
+.dashboard-content .dashboard-primary-btn.secondary:enabled:hover,
+.admin-header-actions > button:enabled:hover {
+    background: var(--work-soft);
+}
+
+.workspace-subnav {
+    gap: 4px;
+    margin: 0 0 16px;
+    border-bottom-color: var(--work-line);
+}
+
+.workspace-subnav button {
+    padding: 7px 10px;
+    min-height: 40px;
+    color: var(--work-muted);
+    font-size: .86rem;
+}
+
+.workspace-subnav button[aria-current="page"] {
+    background: var(--work-active);
+    color: var(--work-accent);
+}
+
+.invitation-management-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.invitation-management-header > div {
+    min-width: 0;
+}
+
+.invitation-management-header .dashboard-primary-btn {
+    flex-shrink: 0;
+}
+
+.guest-header-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-inline-start: auto;
+}
+
+.guest-add-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-inline-start: 16px;
+    border-inline-start: 1px solid var(--work-line);
+}
+
+.dashboard-content .guest-import-toggle[aria-expanded="true"] {
+    background: var(--work-active);
+    color: var(--work-accent);
+}
+
+.invitation-management-panel .invitation-management-tabs,
+.admin-queue {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    width: 100%;
+    max-width: none;
+    margin: 0 0 12px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    border-bottom: 1px solid var(--work-line);
+    background: transparent;
+}
+
+.invitation-management-panel .invitation-management-tabs button,
+.admin-queue button {
+    width: auto;
+    padding: 8px 4px;
+    min-height: 40px;
+    border: 0;
+    border-radius: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--work-muted);
+    font: 600 .88rem/1.2 var(--font-secondary);
+    text-align: center;
+}
+
+.invitation-management-panel .invitation-management-tabs button.active,
+.admin-queue button[aria-pressed="true"] {
+    border-bottom-color: var(--work-accent);
+    background: transparent;
+    color: var(--work-accent);
+}
+
+.invitation-management-panel .invitation-management-tabs > button:hover,
+.admin-queue > button:hover {
+    color: var(--work-accent);
+}
+
+.invitation-management-panel .guest-filter-bar {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    margin: 0 0 12px;
+    border: 1px solid var(--work-line);
+    border-radius: var(--work-radius);
+    background: var(--work-canvas);
+}
+
+.invitation-management-panel .guest-filter-header {
+    gap: 6px;
+    margin: 0;
+    font-size: .78rem;
+}
+
+.invitation-management-panel .guest-filter-header div > span {
+    margin: 0;
+    color: var(--work-muted);
+}
+
+.invitation-management-panel .workspace-guest-filter-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) repeat(5, minmax(0, 1fr));
+    gap: 8px 10px;
+    margin: 0;
+}
+
+.invitation-management-panel .workspace-guest-filter-grid .guest-filter-search {
+    grid-column: auto;
+}
+
+@media (max-width: 1180px) {
+    .invitation-management-panel .workspace-guest-filter-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 680px) {
+    .invitation-management-panel .workspace-guest-filter-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .invitation-management-panel .workspace-guest-filter-grid .guest-filter-search {
+        grid-column: 1 / -1;
+    }
+}
+
+.invitation-management-panel .guest-filter-field > span,
+.admin-filters label > span {
+    color: var(--work-muted);
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: .8rem;
+    font-weight: 600;
+}
+
+.invitation-management-panel .guest-filter-field :is(input, select),
+.admin-filters label :is(input, select) {
+    min-height: 38px;
+    border: 1px solid var(--work-edge);
+    border-radius: var(--work-radius);
+    background: var(--work-paper);
+    color: var(--work-ink);
+    font: 400 .875rem/1.25 var(--font-secondary);
+}
+
+.guest-roster-table-wrap,
+.rsvp-table-wrap,
+.admin-table-wrap {
+    border: 1px solid var(--work-line);
+    border-radius: var(--work-radius);
+}
+
+.guest-roster-table-wrap .guest-table :is(th, td),
+.admin-table :is(th, td) {
+    padding: 10px 12px;
+    border-color: var(--work-line);
+}
+
+.guest-roster-table-wrap .guest-table .guest-roster-row > td {
+    padding: 16px 16px 12px;
+    border-bottom: 0;
+}
+
+.guest-roster-table-wrap .guest-table .guest-roster-activity-row > td {
+    padding: 0 16px 16px;
+}
+
+.guest-roster-table-wrap .guest-table .guest-roster-activity-row:hover > td {
+    background: var(--work-paper);
+}
+
+.guest-row-edit-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+}
+
+.guest-row-edit-heading.guest-identity-heading {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.guest-row-edit-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 30px;
+    padding: 4px 7px;
+    border: 1px solid var(--work-edge);
+    border-radius: 6px;
+    background: var(--work-paper);
+    color: var(--work-accent);
+    font: 600 .78rem/1.2 var(--font-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.guest-row-edit-button:hover,
+.guest-row-edit-button[aria-expanded='true'] {
+    background: var(--work-active);
+}
+
+.guest-roster-row .guest-identity-details,
+.guest-mobile-card-summary .guest-identity-details {
+    gap: 7px;
+    margin: 11px 0 0;
+    line-height: 1.45;
+}
+
+.guest-identity-details > div {
+    display: grid;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    gap: 8px;
+}
+
+.guest-event-total {
+    color: var(--work-muted);
+    font-size: .82rem;
+    font-weight: 600;
+}
+
+.guest-events-cell .guest-event-name-list {
+    margin-block-start: 11px;
+    gap: 7px;
+}
+
+.invitation-management-panel .guest-filter-field select {
+    padding-inline-start: 7px;
+}
+
+.guest-roster-table-wrap .guest-table th,
+.rsvp-table th,
+.admin-table th {
+    background: var(--work-soft);
+    color: var(--work-muted);
+    font-size: .78rem;
+    font-weight: 650;
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+.guest-roster-table-wrap .guest-table tbody tr:hover td,
+.admin-table .admin-wedding-row:hover td {
+    background: var(--work-canvas);
+}
+
+.guest-roster-table-wrap .guest-invite-copy-link {
+    color: var(--work-accent);
+    text-underline-offset: 3px;
+}
+
+.guest-invitation-sharing .guest-invitation-send-buttons :is(a, button),
+.guest-invitation-activity .guest-record-actions button {
+    min-height: 34px;
+    padding: 5px 8px;
+    border-radius: var(--work-radius);
+    font-size: .81rem;
+}
+
+.guest-invitation-activity .guest-record-actions button:disabled {
+    color: var(--work-muted);
+}
+
+.guest-invitation-sharing .guest-invite-send {
+    border-color: var(--work-edge);
+    background: var(--work-active);
+    color: var(--work-accent);
+}
+
+.guest-invitation-sharing .guest-invite-send:hover {
+    border-color: var(--work-accent);
+}
+
+.guest-bulk-toolbar {
+    border-color: var(--work-edge);
+    background: var(--work-active);
+}
+
+.dashboard-content .guest-bulk-toolbar .guest-delete-selection {
+    border-color: #d9b8b4;
+    color: #873633;
+}
+
+.rsvp-reply-progress {
+    padding: clamp(12px, 2vw, 20px);
+    border: 1px solid var(--work-line);
+    border-radius: var(--work-radius);
+    background: var(--work-canvas);
+}
+
+.rsvp-progress-header,
+.rsvp-load-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+}
+
+.rsvp-progress-header h3 {
+    margin: 0 0 4px;
+    color: var(--work-ink);
+    font-size: 1.05rem;
+}
+
+.rsvp-progress-header p,
+.rsvp-load-error p {
+    margin: 0;
+    color: var(--work-muted);
+    font-size: .875rem;
+}
+
+.rsvp-progress-counts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 16px 0 12px;
+}
+
+.rsvp-progress-counts > div {
+    display: grid;
+    align-content: start;
+    gap: 3px;
+}
+
+.rsvp-progress-counts dt {
+    color: var(--work-muted);
+    font-size: .8rem;
+    line-height: 1.35;
+}
+
+.rsvp-progress-counts dd {
+    grid-row: 1;
+    margin: 0;
+    color: var(--work-ink);
+    font: 650 1.65rem/1.15 var(--font-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.rsvp-reply-progress progress {
+    display: block;
+    width: 100%;
+    height: 6px;
+    accent-color: var(--work-success);
+}
+
+.rsvp-analytics-section {
+    container-type: inline-size;
+}
+
+.rsvp-analytics-table {
+    width: 100%;
+    border-collapse: collapse;
+    color: var(--work-ink);
+    font-size: .875rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.rsvp-analytics-table :is(th, td) {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--work-line);
+    text-align: right;
+}
+
+.rsvp-analytics-table th:first-child {
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.rsvp-analytics-table thead th {
+    background: var(--work-soft);
+    color: var(--work-muted);
+    font-weight: 600;
+}
+
+.rsvp-analytics-table tbody tr:last-child > * {
+    border-bottom: 0;
+}
+
+.rsvp-analytics-table .rsvp-confirmed-cell {
+    font-weight: 650;
+    color: var(--work-success);
+}
+
+.rsvp-cell-label {
+    display: none;
+}
+
+.rsvp-report-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+}
+
+.rsvp-report-heading h3 {
+    margin: 0;
+    font-weight: 650;
+}
+
+.rsvp-analytics-section .rsvp-table-helper {
+    margin: 6px 0 12px;
+}
+
+.rsvp-category-filter {
+    display: inline-flex;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+    color: var(--work-muted);
+    font-size: .82rem;
+}
+
+.rsvp-category-filter select {
+    min-width: 0;
+    max-width: 235px;
+    min-height: 38px;
+    padding: 6px 10px;
+    border: 1px solid var(--work-edge);
+    border-radius: var(--work-radius);
+    background: var(--work-paper);
+    color: var(--work-ink);
+    font: inherit;
+}
+
+@container (max-width: 580px) {
+    .rsvp-analytics-table,
+    .rsvp-analytics-table tbody {
+        display: block;
+    }
+
+    .rsvp-analytics-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .rsvp-analytics-table tbody tr {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--work-line);
+    }
+
+    .rsvp-analytics-table tbody tr:last-child {
+        border-bottom: 0;
+    }
+
+    .rsvp-analytics-table tbody th {
+        grid-column: 1 / -1;
+    }
+
+    .rsvp-analytics-table :is(th, td) {
+        border: 0;
+        padding: 0;
+        text-align: left;
+    }
+
+    .rsvp-cell-label {
+        display: block;
+        margin-bottom: 2px;
+        color: var(--work-muted);
+        font-size: .74rem;
+        font-weight: 400;
+        overflow-wrap: anywhere;
+    }
+}
+
+.rsvp-dashboard-panel :is(h3, summary),
+.dashboard-content :is(.dashboard-whatsapp-dialog,.guest-details-dialog) :is(h2,h3),
+.admin-page :is(.admin-wedding-dialog,.admin-delete-dialog) :is(h2,h3) {
+    font-family: var(--font-secondary);
+}
+
+.dashboard-content :is(.dashboard-whatsapp-dialog,.guest-details-dialog),
+.admin-page .admin-wedding-dialog {
+    border-color: var(--work-line);
+    border-radius: 12px;
+}
+
+.admin-page {
+    padding: 32px var(--work-gutter);
+}
+
+.admin-shell {
+    max-width: 1260px;
+}
+
+.admin-header {
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.admin-header-actions > span:empty {
+    display: none;
+}
+
+.admin-header-actions .admin-account summary {
+    list-style: none;
+}
+
+.admin-data-details {
+    width: fit-content;
+    max-width: 100%;
+    color: var(--work-muted);
+    font-size: .8rem;
+}
+
+.admin-data-details > p {
+    max-width: 70ch;
+    padding: 6px 0;
+}
+
+.admin-queue {
+    margin: 18px 0 12px;
+    gap: 12px;
+}
+
+.admin-queue button span {
+    margin-left: 4px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--work-soft);
+    font-variant-numeric: tabular-nums;
+}
+
+.admin-filters {
+    grid-template-columns: minmax(160px, 1.55fr) repeat(3, minmax(0, 1fr));
+    padding: 12px;
+    border-color: var(--work-line);
+    background: var(--work-paper);
+}
+
+.admin-table {
+    min-width: 0;
+}
+
+.admin-table td {
+    vertical-align: middle;
+}
+
+.admin-couple-cell small {
+    overflow-wrap: anywhere;
+}
+
+.admin-wedding-link {
+    color: var(--work-ink);
+    text-decoration-color: var(--work-edge);
+    text-underline-offset: 4px;
+}
+
+.admin-wedding-link:hover {
+    color: var(--work-accent);
+}
+
+.admin-next-action {
+    background: var(--work-active);
+    border-color: var(--work-edge);
+    color: var(--work-accent);
+}
+
+@media (max-width: 860px) {
+    .dashboard-page {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dashboard-sidebar {
+        position: relative;
+        gap: 6px;
+        padding: 10px 14px 8px;
+    }
+
+    .workspace-identity {
+        display: flex;
+        justify-content: flex-start;
+        align-items: center;
+        gap: 4px 8px;
+        padding: 0 44px 0 0;
+        border: 0;
+    }
+
+    .dashboard-sidebar .workspace-identity h1 {
+        flex: 0 1 auto;
+        margin: 0;
+        font-size: 1rem;
+    }
+
+    .workspace-brand {
+        flex: 0 0 100%;
+        font-size: .8rem;
+    }
+
+    .workspace-breadcrumb {
+        order: 2;
+    }
+
+    .workspace-account {
+        position: absolute;
+        right: 14px;
+        top: 10px;
+        padding: 0;
+        background: var(--work-paper);
+        border: 0;
+        border-radius: var(--work-radius);
+        z-index: 6;
+    }
+
+    .workspace-account summary {
+        justify-content: flex-end;
+        min-width: 44px;
+        min-height: 44px;
+        font-size: 0;
+    }
+
+    .workspace-account[open] {
+        padding: 0 4px 6px;
+        border: 1px solid var(--work-line);
+        box-shadow: 0 4px 12px #29222816;
+    }
+
+    .dashboard-sidebar .dashboard-tabs {
+        gap: 4px;
+    }
+
+    .dashboard-sidebar .dashboard-tabs > button {
+        justify-content: center;
+        gap: 5px;
+        padding: 4px;
+        min-height: 44px;
+        font-size: .8rem;
+    }
+
+    .workspace-nav-short {
+        display: inline;
+    }
+
+    .workspace-nav-label:has(+ .workspace-nav-short) {
+        display: none;
+    }
+
+    .workspace-nav-lock {
+        margin-inline-start: 0;
+    }
+
+    .dashboard-content {
+        padding-bottom: 76px;
+    }
+
+    .workspace-toolbar {
+        min-height: 52px;
+        margin-bottom: 12px;
+    }
+}
+
+@media (max-width: 720px) {
+    .dashboard-page,
+    .admin-page {
+        --work-gutter: 12px;
+    }
+
+    .dashboard-content > .dashboard-panel:not(.preview-panel) {
+        padding: 12px;
+    }
+
+    .dashboard-content > .dashboard-panel:not(.preview-panel) > .dashboard-panel-header h2,
+    .admin-header h1 {
+        font-size: 1.375rem;
+    }
+
+    .dashboard-content .dashboard-primary-btn,
+    .invitation-management-panel .invitation-management-tabs button,
+    .invitation-management-panel .guest-filter-field :is(input, select),
+    .guest-invitation-sharing .guest-invitation-send-buttons :is(a, button),
+    .guest-invitation-activity .guest-record-actions button,
+    .admin-header-actions > button {
+        min-height: 44px;
+    }
+
+    .invitation-management-panel .guest-filter-bar {
+        padding: 8px;
+    }
+
+    .guest-roster-table-wrap {
+        border: 0;
+    }
+
+    .guest-roster-table-wrap .guest-table td {
+        padding: 8px 0;
+    }
+
+    .guest-roster-table-wrap .guest-table tbody tr {
+        border-color: var(--work-line);
+        border-radius: var(--work-radius);
+    }
+
+    .guest-roster-table-wrap .guest-table tbody tr:hover td {
+        background: transparent;
+    }
+
+    .admin-page {
+        padding-top: 18px;
+    }
+
+    .admin-header-actions,
+    .admin-queue {
+        margin-top: 10px;
+    }
+
+    .admin-queue {
+        gap: 4px 12px;
+    }
+
+    .admin-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .admin-filters label:first-child {
+        grid-column: span 2;
+    }
+
+    .admin-table-wrap {
+        border: 0;
+        overflow: visible;
+    }
+
+    .admin-table,
+    .admin-table tbody {
+        display: block;
+        background: transparent;
+    }
+
+    .admin-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        clip-path: inset(50%);
+        overflow: hidden;
+        white-space: nowrap;
+    }
+
+    .admin-table .admin-wedding-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        margin-bottom: 8px;
+        padding: 6px;
+        border: 1px solid var(--work-line);
+        border-radius: var(--work-radius);
+        background: var(--work-paper);
+    }
+
+    .admin-table .admin-wedding-row > td {
+        display: block;
+        min-width: 0;
+        padding: 5px 7px;
+        border: 0;
+        background: transparent;
+    }
+
+    .admin-wedding-row td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        margin-bottom: 2px;
+        color: var(--work-muted);
+        font-size: .74rem;
+        font-weight: 600;
+    }
+
+    .admin-wedding-row :is(.admin-couple-cell,.admin-actions-cell) {
+        grid-column: span 2;
+    }
+
+    .admin-wedding-row .admin-couple-cell {
+        font-size: 1rem;
+    }
+
+    .admin-row-actions > button {
+        min-height: 44px;
+    }
+}
+
+@media (max-width: 365px) {
+    .dashboard-sidebar .dashboard-tabs > button {
+        flex-direction: column;
+        gap: 3px;
+    }
+
+    .workspace-nav-lock {
+        display: none;
+    }
+}
+
+
+.invitation-management-navigation {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 6px 12px;
+    position: relative;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--work-line);
+}
+
+.invitation-management-panel .invitation-management-tabs {
+    width: auto;
+    margin: 0;
+    border-bottom: 0;
+}
+
+@media (max-width: 720px) {
+    .invitation-management-navigation {
+        gap: 4px;
+    }
+
+    .invitation-management-panel .invitation-management-tabs {
+        gap: 4px 7px;
+    }
+
+    .invitation-management-panel .invitation-management-tabs button {
+        font-size: .8rem;
+    }
+
+    .dashboard-content .guest-header-actions .dashboard-primary-btn {
+        padding-inline: 8px;
+        font-size: .82rem;
+    }
+
+    .guest-mobile-card-header .guest-inline-edit {
+        display: grid;
+        place-items: center;
+        min-width: 44px;
+        min-height: 44px;
+        border: 1px solid var(--work-line);
+        border-radius: var(--work-radius);
+        background: var(--work-paper);
+        color: var(--work-accent);
+    }
+}
+
+
+
+.admin-filter-toggle {
+    display: none;
+}
+
+@media (max-width: 720px) {
+    .admin-filters {
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: end;
+    }
+
+    .admin-filters label:first-child {
+        grid-column: auto;
+    }
+
+    .admin-filter-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 44px;
+        padding: 6px 8px;
+        border: 1px solid var(--work-edge);
+        border-radius: var(--work-radius);
+        color: var(--work-ink);
+        background: var(--work-paper);
+        font: 600 .83rem/1.2 var(--font-secondary);
+    }
+
+    .admin-filter-toggle[aria-expanded="true"] {
+        color: var(--work-accent);
+        background: var(--work-active);
+    }
+
+    .admin-filter-toggle .admin-filter-active {
+        color: var(--work-accent);
+        font-size: .72rem;
+    }
+
+    .admin-filters:not(.admin-filters-expanded) > .admin-advanced-filter {
+        display: none;
+    }
+
+    .admin-filters-expanded > .admin-advanced-filter {
+        grid-column: 1 / -1;
+    }
+}
+
+.guest-link-control {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    width: 100%;
+    gap: 4px 12px;
+    font-size: .82rem;
+}
+
+.guest-copy-button svg,
+.guest-invitation-send-buttons svg {
+    flex-shrink: 0;
+}
+
+.guest-copy-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 34px;
+    padding: 4px 0;
+    border: 0;
+    color: var(--work-accent);
+    background: transparent;
+    font: 600 .81rem/1.2 var(--font-secondary);
+    cursor: pointer;
+}
+
+.guest-copy-button:hover {
+    text-decoration: underline;
+}
+
+.guest-copy-feedback {
+    color: var(--work-success);
+    font-size: .79rem;
+    font-weight: 600;
+}
+
+.guest-copy-feedback[data-result="error"] {
+    color: #8d343b;
+}
+
+.guest-invitation-actions {
+    justify-items: stretch;
+    gap: 12px;
+}
+
+.guest-invitation-sharing {
+    display: grid;
+    gap: 6px;
+}
+
+.guest-invitation-sharing .guest-invitation-send-buttons {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+}
+
+.guest-invitation-send-buttons :is(a, button) {
+    justify-content: center;
+    text-align: center;
+    line-height: 1.3;
+}
+
+.guest-invitation-send-buttons span {
+    text-wrap: balance;
+}
+
+.guest-invitation-activity {
+    display: grid;
+    gap: 10px 16px;
+    padding: 8px 12px;
+    border: 1px solid var(--work-line);
+    border-radius: var(--work-radius);
+    background: var(--work-canvas);
+}
+
+.guest-roster-activity-row .guest-invitation-activity:not(:has(details[open])) {
+    grid-template-columns: minmax(0, 1fr) 7.5rem;
+    align-items: center;
+}
+
+.guest-invitation-activity-summary {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+}
+
+.guest-send-record {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 12px;
+    min-width: 0;
+}
+
+.guest-send-record + .guest-send-record {
+    border-inline-start: 1px solid var(--work-line);
+    padding-inline-start: 12px;
+}
+
+.guest-send-record .guest-invitation-statuses > div {
+    grid-template-columns: auto minmax(0, 1fr);
+}
+
+.guest-record-error {
+    grid-column: 1 / -1;
+    color: #8d343b;
+    font-size: .8rem;
+}
+
+.guest-invitation-activity .guest-record-actions button {
+    min-height: 30px;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: var(--work-accent);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    box-shadow: none;
+    text-align: start;
+}
+
+.guest-invitation-activity .guest-record-actions {
+    column-gap: 12px;
+}
+
+.guest-invitation-activity .guest-send-history {
+    margin: 0;
+}
+
+.guest-event-name-list > span,
+.guest-rsvp-status-list > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 10px;
+    flex-wrap: wrap;
+}
+
+.guest-event-name-list small,
+.guest-rsvp-date {
+    color: var(--work-muted);
+    font-size: .76rem;
+}
+
+.guest-rsvp-detail {
+    min-width: 0;
+}
+
+.guest-rsvp-status-list {
+    display: grid;
+    gap: 6px;
+    margin: 0 0 8px;
+    font-size: .81rem;
+}
+
+.guest-rsvp-status-list dd {
+    margin: 0;
+    color: var(--work-muted);
+}
+
+.guest-rsvp-status-list dd[data-status="yes"] {
+    color: var(--work-success);
+    font-weight: 650;
+}
+
+.rsvp-pending-link {
+    border: 0;
+    background: transparent;
+    color: var(--work-accent);
+    font: inherit;
+    font-weight: 650;
+    padding: 4px 0;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+.guest-csv-panel h3,
+.guest-csv-step h4,
+.link-card-image-picker h3,
+.link-share-preview h3,
+.link-preview-address h3 {
+    margin: 0;
+    font: 650 1rem/1.3 var(--font-secondary);
+    color: var(--work-ink);
+}
+
+.guest-csv-steps {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+    gap: 12px;
+}
+
+.guest-csv-step,
+.link-share-preview {
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--work-line);
+    border-radius: var(--work-radius);
+    background: var(--work-paper);
+}
+
+.guest-csv-step p,
+.guest-csv-options p,
+.link-preview-note,
+.link-preview-address > p {
+    margin: 0;
+    color: var(--work-muted);
+    font-size: .85rem;
+    line-height: 1.5;
+}
+
+.guest-csv-options > summary,
+.open-invitation-options > summary {
+    cursor: pointer;
+    color: var(--work-accent);
+    font-weight: 600;
+}
+
+.guest-csv-options[open] > label {
+    margin: 10px 0 6px;
+}
+
+.link-preview-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, .95fr);
+    align-items: start;
+    gap: clamp(14px, 3vw, 32px);
+}
+
+.link-preview-fields {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+
+.link-card-image-picker.section-background-picker {
+    margin: 0;
+    padding: 12px;
+    border: 1px solid var(--work-line);
+    border-radius: var(--work-radius);
+}
+
+.link-share-preview {
+    background: var(--work-canvas);
+}
+
+.link-share-card {
+    width: 100%;
+    overflow: hidden;
+    border: 1px solid var(--work-line);
+    border-radius: var(--work-radius);
+    background: var(--work-paper);
+}
+
+.link-share-card img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1.91;
+    object-fit: cover;
+    background: var(--work-active);
+}
+
+.link-share-card .link-share-default-image {
+    object-fit: contain;
+    box-sizing: border-box;
+    padding: 16px;
+}
+
+.link-share-card-copy {
+    display: grid;
+    gap: 4px;
+    padding: 12px;
+    overflow-wrap: anywhere;
+}
+
+.link-share-card-copy span,
+.link-share-card-copy p {
+    margin: 0;
+    color: var(--work-muted);
+    font-size: .83rem;
+    line-height: 1.45;
+}
+
+.link-preview-address {
+    margin-top: 22px;
+    padding-top: 16px;
+    border-top: 1px solid var(--work-line);
+}
+
+.link-preview-address > p {
+    margin: 4px 0 12px;
+}
+
+@media (max-width: 720px) {
+    .guest-copy-button {
+        min-height: 44px;
+    }
+
+    .guest-row-edit-button {
+        min-height: 44px;
+    }
+
+    .guest-mobile-card-summary .guest-identity-details {
+        margin-top: 0;
+        margin-bottom: 6px;
+    }
+
+    .link-preview-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .link-share-preview {
+        grid-row: 1;
+    }
+
+    .guest-invitation-activity .guest-record-actions button {
+        min-height: 44px;
+    }
+
+    .guest-invitation-activity-summary {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .guest-send-record + .guest-send-record {
+        border-inline-start: 0;
+        border-block-start: 1px solid var(--work-line);
+        padding-inline-start: 0;
+        padding-block-start: 6px;
+    }
+
+    .guest-add-actions {
+        padding-inline-start: 0;
+        border-inline-start: 0;
+    }
+
+    .rsvp-category-filter select {
+        min-height: 44px;
+    }
+}

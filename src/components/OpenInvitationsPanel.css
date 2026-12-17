@@ -4,7 +4,6 @@
 }
 
 .open-invitations-intro,
-.open-invitation-editor-heading,
 .open-invitation-row-heading,
 .open-invitation-link,
 .open-invitation-row-actions {
@@ -60,15 +59,6 @@
 
 .open-invitation-editor {
   padding: 1.1rem;
-}
-
-.open-invitation-editor-heading > div > span {
-  display: block;
-  margin-bottom: 0.2rem;
-  color: #8b6c26;
-  font-size: 0.75rem;
-  font-weight: 700;
-  text-transform: uppercase;
 }
 
 .open-invitation-text-button,
@@ -139,11 +129,23 @@
   accent-color: #6f2b26;
 }
 
-.open-invitation-rules {
+.open-invitation-rules,
+.open-invitation-party {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
   margin-top: 1rem;
+}
+
+.open-invitation-party .dashboard-field,
+.open-invitation-rules .dashboard-field {
+  margin: 0;
+}
+
+.open-invitation-options {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--work-line);
 }
 
 .open-invitation-toggle {
@@ -334,6 +336,7 @@
   }
 
   .open-invitation-form-grid,
+  .open-invitation-party,
   .open-invitation-rules,
   .open-invitation-metrics {
     grid-template-columns: 1fr;
@@ -355,12 +358,4 @@
     flex: 1;
   }
 
-  .open-invitation-row-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .open-invitation-row-actions button:first-child {
-    grid-column: 1 / -1;
-  }
 }

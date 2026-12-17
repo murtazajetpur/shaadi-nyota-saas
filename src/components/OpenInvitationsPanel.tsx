@@ -3,12 +3,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   CheckCircle2,
   Copy,
-  ExternalLink,
   Link2,
-  Pencil,
   Plus,
-  RefreshCw,
-  Trash2,
 } from 'lucide-react';
 import type { WeddingEvent } from '../data/sampleWeddingData';
 import {
@@ -143,11 +139,11 @@ export default function OpenInvitationsPanel({
   const saveDraft = async () => {
     if (!weddingId || !draft) return;
     if (!draft.label.trim()) {
-      setError('Enter a name for this Open Invitation.');
+      setError('Enter a name for this link.');
       return;
     }
     if (draft.eventIds.length === 0) {
-      setError('Select at least one event for this Open Invitation.');
+      setError('Choose at least one event.');
       return;
     }
     if (useExpiry && !draft.expiresAt) {
@@ -171,7 +167,7 @@ export default function OpenInvitationsPanel({
     const refreshed = await refreshInvitations();
     if (refreshed) {
       setDraft(null);
-      setNotice(draft.id ? 'Open Invitation updated.' : 'Open Invitation created.');
+      setNotice(draft.id ? 'Group link saved.' : 'Group link created. Select Copy link to share it.');
     }
   };
 
@@ -197,12 +193,12 @@ export default function OpenInvitationsPanel({
       return;
     }
     await refreshInvitations();
-    setNotice(invitation.isActive ? 'Open Invitation paused.' : 'Open Invitation activated.');
+    setNotice(invitation.isActive ? 'Group invitation paused.' : 'Group invitation activated.');
   };
 
   const regenerateCode = async (invitation: OpenInvitation) => {
     if (!weddingId) return;
-    const confirmed = window.confirm('Create a new link? The current Open Invitation link will stop working immediately.');
+    const confirmed = window.confirm('Create a new link? The current group invitation link will stop working immediately.');
     if (!confirmed) return;
 
     setBusyInvitationId(invitation.id);
@@ -215,12 +211,12 @@ export default function OpenInvitationsPanel({
       return;
     }
     await refreshInvitations();
-    setNotice('A new Open Invitation link was created.');
+    setNotice('A new group invitation link was created.');
   };
 
   const removeInvitation = async (invitation: OpenInvitation) => {
     if (!weddingId) return;
-    const confirmed = window.confirm('Delete this Open Invitation? Submitted guests and their RSVP responses will be kept.');
+    const confirmed = window.confirm('Delete this group invitation? Submitted guests and their RSVP responses will be kept.');
     if (!confirmed) return;
 
     setBusyInvitationId(invitation.id);
@@ -234,14 +230,14 @@ export default function OpenInvitationsPanel({
     }
     if (draft?.id === invitation.id) setDraft(null);
     await refreshInvitations();
-    setNotice('Open Invitation deleted. Existing guest and RSVP records were kept.');
+    setNotice('Group invitation deleted. Existing guest and RSVP records were kept.');
   };
 
   const copyLink = async (invitation: OpenInvitation) => {
     const url = `${window.location.origin}/${weddingSlug}/open/${invitation.inviteCode}`;
     try {
       await navigator.clipboard.writeText(url);
-      setNotice('Open Invitation link copied.');
+      setNotice('Group invitation link copied.');
       setError('');
     } catch {
       setError('Could not copy the link. Select and copy it manually.');
@@ -252,7 +248,7 @@ export default function OpenInvitationsPanel({
     return (
       <div className="open-invitations-empty">
         <Link2 size={22} aria-hidden="true" />
-        <p>Open Invitations require a saved Supabase wedding.</p>
+        <p>Save your wedding before creating a group link.</p>
       </div>
     );
   }
@@ -261,13 +257,14 @@ export default function OpenInvitationsPanel({
     <div className="open-invitations">
       <div className="open-invitations-intro">
         <div>
-          <h3>Reusable links for groups</h3>
-          <p>Create one link for a team, friends group, or wider audience. Each response becomes a normal guest with a personal invite link and RSVP history.</p>
+          <h3>One invitation link for a group</h3>
+          <p>Share the same link in a group chat. As people RSVP, they’re added to your guest list.</p>
+          {events.length === 0 && <p>Add an event in Website before creating a group link.</p>}
         </div>
         {!draft && (
           <button className="dashboard-primary-btn" type="button" onClick={startCreate} disabled={events.length === 0}>
             <Plus size={18} aria-hidden="true" />
-            Create open invitation
+            Create group link
           </button>
         )}
       </div>
@@ -276,40 +273,19 @@ export default function OpenInvitationsPanel({
       {error && <div className="open-invitations-error" role="alert">{error}</div>}
 
       {draft && (
-        <section className="open-invitation-editor" aria-label={draft.id ? 'Edit Open Invitation' : 'Create Open Invitation'}>
-          <div className="open-invitation-editor-heading">
-            <div>
-              <span>{draft.id ? 'Edit link' : 'New link'}</span>
-              <h3>{draft.id ? invitationById.get(draft.id)?.label ?? 'Open Invitation' : 'Open Invitation details'}</h3>
-            </div>
-            <button type="button" className="open-invitation-text-button" onClick={() => setDraft(null)}>Cancel</button>
-          </div>
+        <section className="open-invitation-editor" aria-label={draft.id ? 'Edit group invitation' : 'Create group invitation'}>
+          <h3>{draft.id ? `Edit ${invitationById.get(draft.id)?.label ?? 'group link'}` : 'New group link'}</h3>
 
           <div className="open-invitation-form-grid">
             <label className="dashboard-field">
-              <span>Invitation name</span>
+              <span>Link name</span>
               <input value={draft.label} maxLength={80} placeholder="Friends group" onChange={(event) => setDraft({ ...draft, label: event.target.value })} />
-              <small>Only visible in your dashboard.</small>
+              <small>For your reference, like “College friends”.</small>
             </label>
-            <label className="dashboard-field">
-              <span>Guest category</span>
-              <input value={draft.category} maxLength={80} placeholder="Friends" onChange={(event) => setDraft({ ...draft, category: event.target.value })} />
-              <small>Applied to guests who respond through this link.</small>
-            </label>
-            {draft.showInviteeCount && (
-              <label className="dashboard-field">
-                <span>Maximum RSVP group size</span>
-                <select value={draft.maxPartySize} onChange={(event) => setDraft({ ...draft, maxPartySize: Number(event.target.value) })}>
-                  {Array.from({ length: 20 }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
-                </select>
-                <small>Caps the family-size and attendee-count choices in the RSVP section.</small>
-              </label>
-            )}
           </div>
 
           <fieldset className="open-invitation-event-fieldset">
-            <legend>Invited events</legend>
-            <p>Guests will see and answer every selected event.</p>
+            <legend>Which events can guests attend?</legend>
             <div className="open-invitation-event-grid">
               {events.map((event) => (
                 <label key={event.id}>
@@ -320,26 +296,45 @@ export default function OpenInvitationsPanel({
             </div>
           </fieldset>
 
-          <div className="open-invitation-rules">
+          <div className="open-invitation-party">
             <label className={`open-invitation-toggle${draft.showInviteeCount ? ' is-enabled' : ''}`}>
-              <span><strong>Show invitee count</strong><small>Show “Invitees: All” on each event and let respondents choose their group size in RSVP. When off, each RSVP represents one person.</small></span>
+              <span><strong>Let guests RSVP for a group</strong><small>Turn this off to allow one person per reply.</small></span>
               <input type="checkbox" role="switch" checked={draft.showInviteeCount} onChange={(event) => setDraft({ ...draft, showInviteeCount: event.target.checked })} />
             </label>
-            <label className={`open-invitation-toggle${draft.mealPreferenceEnabled ? ' is-enabled' : ''}`}>
-              <span><strong>Ask for meal preference</strong><small>Controls the meal question for this Open Invitation only.</small></span>
-              <input type="checkbox" role="switch" checked={draft.mealPreferenceEnabled} onChange={(event) => setDraft({ ...draft, mealPreferenceEnabled: event.target.checked })} />
-            </label>
-            <label className={`open-invitation-toggle${useExpiry ? ' is-enabled' : ''}`}>
-              <span><strong>Add an expiry date</strong><small>The link stops accepting responses after this time.</small></span>
-              <input type="checkbox" role="switch" checked={useExpiry} onChange={(event) => setUseExpiry(event.target.checked)} />
-            </label>
-            {useExpiry && (
-              <label className="dashboard-field open-invitation-rule-input">
-                <span>Expires at</span>
-                <input type="datetime-local" value={toDateTimeLocal(draft.expiresAt)} onChange={(event) => setDraft({ ...draft, expiresAt: toIsoDate(event.target.value) })} />
+            {draft.showInviteeCount && (
+              <label className="dashboard-field">
+                <span>Maximum people per reply</span>
+                <select value={draft.maxPartySize} onChange={(event) => setDraft({ ...draft, maxPartySize: Number(event.target.value) })}>
+                  {Array.from({ length: 20 }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
+                </select>
+                <small>Applies to each RSVP from this link.</small>
               </label>
             )}
           </div>
+          <details className="open-invitation-options">
+            <summary>Optional settings</summary>
+            <div className="open-invitation-rules">
+              <label className="dashboard-field">
+                <span>Guest category</span>
+                <input value={draft.category} maxLength={80} placeholder="Friends" onChange={(event) => setDraft({ ...draft, category: event.target.value })} />
+                <small>Guests who use this link are added to this category.</small>
+              </label>
+              <label className={`open-invitation-toggle${draft.mealPreferenceEnabled ? ' is-enabled' : ''}`}>
+                <span><strong>Ask for meal preferences</strong></span>
+                <input type="checkbox" role="switch" checked={draft.mealPreferenceEnabled} onChange={(event) => setDraft({ ...draft, mealPreferenceEnabled: event.target.checked })} />
+              </label>
+              <label className={`open-invitation-toggle${useExpiry ? ' is-enabled' : ''}`}>
+                <span><strong>Add an expiry date</strong><small>The link stops accepting responses after this time.</small></span>
+                <input type="checkbox" role="switch" checked={useExpiry} onChange={(event) => setUseExpiry(event.target.checked)} />
+              </label>
+              {useExpiry && (
+                <label className="dashboard-field open-invitation-rule-input">
+                  <span>Expires at</span>
+                  <input type="datetime-local" value={toDateTimeLocal(draft.expiresAt)} onChange={(event) => setDraft({ ...draft, expiresAt: toIsoDate(event.target.value) })} />
+                </label>
+              )}
+            </div>
+          </details>
 
           <div className="open-invitation-editor-actions">
             <button className="dashboard-primary-btn" type="button" disabled={isSaving} onClick={() => void saveDraft()}>{isSaving ? 'Saving...' : draft.id ? 'Save link' : 'Create link'}</button>
@@ -348,19 +343,17 @@ export default function OpenInvitationsPanel({
         </section>
       )}
 
-      {isLoading && <p className="open-invitations-loading" role="status">Loading Open Invitations...</p>}
+      {isLoading && <p className="open-invitations-loading" role="status">Loading group links…</p>}
       {!isLoading && invitations.length === 0 && !draft && (
         <div className="open-invitations-empty">
           <Link2 size={24} aria-hidden="true" />
-          <h3>No open links yet</h3>
-          <p>Create a reusable invitation link when you do not know each recipient in advance.</p>
+          <h3>No group links yet</h3>
         </div>
       )}
 
       {!isLoading && invitations.length > 0 && (
         <div className="open-invitation-list">
           {invitations.map((invitation) => {
-            const url = `${window.location.origin}/${weddingSlug}/open/${invitation.inviteCode}`;
             const status = getInvitationStatus(invitation);
             const eventNames = invitation.eventIds.map((eventId) => events.find((event) => event.id === eventId)?.eventName).filter(Boolean).join(', ');
             const busy = busyInvitationId === invitation.id;
@@ -372,32 +365,21 @@ export default function OpenInvitationsPanel({
                     <h3>{invitation.label}</h3>
                     <p>{eventNames || 'No events selected'}</p>
                   </div>
-                  <button type="button" className="open-invitation-icon-button" onClick={() => startEdit(invitation)} aria-label={`Edit ${invitation.label}`} title="Edit"><Pencil size={18} aria-hidden="true" /></button>
                 </div>
-                <div className="open-invitation-metrics">
-                  <span><strong>{invitation.responseCount}</strong> responses</span>
-                  <span><strong>{invitation.registeredPeople}</strong> registered people</span>
-                  <span><strong>{invitation.showInviteeCount ? 'Shown' : 'Hidden'}</strong> invitee count</span>
-                  <span><strong>{invitation.showInviteeCount ? invitation.maxPartySize : 1}</strong> maximum per response</span>
-                  <span><strong>{invitation.mealPreferenceEnabled ? 'On' : 'Off'}</strong> meal preference</span>
-                </div>
-                <div className="open-invitation-link">
-                  <code>{url}</code>
-                  <button type="button" onClick={() => void copyLink(invitation)}><Copy size={16} aria-hidden="true" />Copy</button>
-                  <a href={url} target="_blank" rel="noreferrer"><ExternalLink size={16} aria-hidden="true" />Preview</a>
-                </div>
+                <p className="open-invitation-response-count">
+                  {invitation.responseCount} {invitation.responseCount === 1 ? 'guest entry' : 'guest entries'} · {invitation.registeredPeople} people registered
+                </p>
                 <div className="open-invitation-row-actions">
-                  <button type="button" disabled={busy} onClick={() => void updateStatus(invitation)}>
-                    {invitation.isActive ? 'Pause link' : 'Activate link'}
-                  </button>
-                  <button type="button" disabled={busy} onClick={() => void regenerateCode(invitation)}>
-                    <RefreshCw size={16} aria-hidden="true" />
-                    New link
-                  </button>
-                  <button className="danger" type="button" disabled={busy} onClick={() => void removeInvitation(invitation)}>
-                    <Trash2 size={16} aria-hidden="true" />
-                    Delete
-                  </button>
+                  <button type="button" onClick={() => void copyLink(invitation)}><Copy size={16} aria-hidden="true" />Copy link</button>
+                  <button type="button" disabled={busy} onClick={() => startEdit(invitation)}>Edit link</button>
+                  <details className="guest-action-menu">
+                    <summary aria-label={'Actions for ' + invitation.label}>More</summary>
+                    <div>
+                      <button type="button" disabled={busy} onClick={() => void updateStatus(invitation)}>{invitation.isActive ? 'Pause link' : 'Activate link'}</button>
+                      <button type="button" disabled={busy} onClick={() => void regenerateCode(invitation)}>Replace link</button>
+                      <button type="button" className="danger" disabled={busy} onClick={() => void removeInvitation(invitation)}>Delete</button>
+                    </div>
+                  </details>
                 </div>
               </article>
             );

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import './CreateWeddingPage.css';
+import { readSetupPlan, rememberSetupPlan } from '../lib/setupPlan';
 import { useAuth } from '../context/AuthContext';
 import {
   getPackageDisplayLabel,
@@ -16,7 +17,7 @@ import {
 export default function CreateWeddingPage() {
   const { user, loading, isConfigured } = useAuth();
   const searchParams = new URLSearchParams(window.location.search);
-  const initialPackageType: PackageType = searchParams.get('plan') === 'rsvp' ? 'rsvp' : 'basic';
+  const initialPackageType: PackageType = (searchParams.get('plan') ?? readSetupPlan()) === 'rsvp' ? 'rsvp' : 'basic';
   const [brideName, setBrideName] = useState('');
   const [groomName, setGroomName] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -50,18 +51,19 @@ export default function CreateWeddingPage() {
     }
 
     if (!user) {
-      window.location.href = '/login';
+      window.location.href = '/signup?plan=' + initialPackageType;
       return;
     }
 
     getOwnedWeddingForUser(user.id).then(({ wedding }) => {
       if (wedding) {
-        window.location.href = '/dashboard';
+        rememberSetupPlan(null);
+      window.location.href = '/dashboard';
         return;
       }
       setIsCheckingWedding(false);
     });
-  }, [isConfigured, loading, user]);
+  }, [initialPackageType, isConfigured, loading, user?.id]);
 
   useEffect(() => {
     if (!displayNameEdited) {
@@ -89,7 +91,7 @@ export default function CreateWeddingPage() {
       return;
     }
     if (!user) {
-      window.location.href = '/login';
+      window.location.href = '/login?plan=' + packageType;
       return;
     }
     if (!brideName.trim()) {
@@ -127,7 +129,8 @@ export default function CreateWeddingPage() {
       return;
     }
 
-    window.location.href = '/dashboard';
+    rememberSetupPlan(null);
+      window.location.href = '/dashboard';
   };
 
   if (loading || isCheckingWedding) {

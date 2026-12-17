@@ -5,6 +5,7 @@ import { getGuestEventInviteeCountDisplayMode, type SampleWeddingData, type Wedd
 import { getEventVisualByKey } from '../data/eventVisuals';
 import { getOptimizedAssetPath } from '../data/assetRegistry';
 import EventAnimationLayer from './EventAnimationLayer';
+import { getEventDirectionsUrl } from '../lib/eventDirections';
 
 interface Section3Props {
     events: SampleWeddingData['events'];
@@ -177,17 +178,11 @@ export function EventSection({
         ? { backgroundImage: `url('${selectedImage}')` }
         : { backgroundImage: `url('${foregroundImage}'), url('${backgroundImage}')` };
 
-    const mapsUrl = event.mapsUrl.trim();
+    const mapsUrl = getEventDirectionsUrl(event.mapsUrl);
     const showCalendar = event.eventShowCalendar !== false;
     const invitedCount = showAllInvitees || event.eventShowInvitedCount === true
         ? getGuestEventInvitedCountLabel(event, guest, showAllInvitees)
         : null;
-
-    const handleMapClick = () => {
-        if (mapsUrl) {
-            window.open(mapsUrl, '_blank');
-        }
-    };
 
     const handleCalendarClick = () => {
         window.open(createGoogleCalendarUrl(event, coupleDisplayName), '_blank');
@@ -229,10 +224,10 @@ export function EventSection({
                         </button>
                     )}
                     {mapsUrl && (
-                        <button className={`minimal-link-btn ${eventCategory === 'mehendi' || eventCategory === 'wedding' ? 'micro-interaction' : ''}`} onClick={handleMapClick}>
+                        <a className="minimal-link-btn" href={mapsUrl} target="_blank" rel="noopener noreferrer">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-                            View Location
-                        </button>
+                            Directions
+                        </a>
                     )}
                 </div>
             </div>
@@ -268,7 +263,7 @@ export default function Section3({ events, coupleDisplayName, guest, showAllInvi
     }, [showHaldiParticles, showMehendiParticles]);
 
     return (
-        <div className="events-container">
+        <div id="invited-events" className="events-container">
             {events.map((event) => (
                 <EventSection
                     key={event.id}

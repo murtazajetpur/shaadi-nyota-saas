@@ -40,6 +40,8 @@ import {
 } from './lib/supabaseWeddingData';
 import { createAuthenticatedDataClient, isSupabaseConfigured } from './lib/supabaseClient';
 
+import './components/Workspace.css';
+
 const templateDemoRoutes: Record<string, { slug: string; inviteCode: string; title: string }> = {
   'classic-envelope': {
     slug: 'mahesh-neha',
@@ -479,7 +481,6 @@ function AdminWeddingDetailRoute({ weddingId }: { weddingId: string }) {
     <Dashboard
       mode="admin"
       title="Admin View"
-      eyebrow="Shaadi Nyota Admin"
       authNotice="You are editing this wedding as an admin."
       initialWedding={wedding}
       supabaseWeddingId={weddingId}
@@ -653,8 +654,8 @@ function PublicInviteRoute({
     return (
       <NotFound
         statusType="unavailable"
-        title="Open invitation unavailable"
-        message="Open Invitations require the live wedding service. Please try this link again later."
+        title="Group invitation unavailable"
+        message="Please try the group invitation link again later."
       />
     );
   }
@@ -673,8 +674,8 @@ function PublicInviteRoute({
     if (openInviteCode) {
       return (
         <NotFound
-          title="Open invitation unavailable"
-          message={supabaseError || 'This Open Invitation link is invalid, paused, expired, or no longer available.'}
+          title="Group invitation unavailable"
+          message={supabaseError || 'This group invitation link is invalid, paused, expired, or no longer available.'}
         />
       );
     }

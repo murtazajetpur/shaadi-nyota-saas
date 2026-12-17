@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import './AuthPage.css';
+import { readSetupPlan, rememberSetupPlan } from '../lib/setupPlan';
 import { useAuth } from '../context/AuthContext';
 
 interface AuthPageProps {
@@ -15,10 +16,15 @@ export default function AuthPage({ mode }: AuthPageProps) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const isSignup = mode === 'signup';
+  const planFromLink = new URLSearchParams(window.location.search).get('plan');
+  const requestedPlan = planFromLink ?? readSetupPlan();
+  const planQuery = requestedPlan === 'basic' || requestedPlan === 'rsvp' ? '?plan=' + requestedPlan : '';
+  const createWeddingPath = '/create-wedding' + planQuery;
 
   useEffect(() => {
     document.title = `${isSignup ? 'Sign Up' : 'Login'} | Shaadi Nyota`;
-  }, [isSignup]);
+    if (planFromLink === 'basic' || planFromLink === 'rsvp') rememberSetupPlan(planFromLink);
+  }, [isSignup, planFromLink]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -43,7 +49,7 @@ export default function AuthPage({ mode }: AuthPageProps) {
 
       // DashboardRoute owns the wedding lookup and safely handles accounts
       // that have not created a wedding yet. Avoid blocking login on a second query.
-      window.location.assign(isSignup ? '/create-wedding' : '/dashboard');
+      window.location.assign(isSignup || planQuery ? createWeddingPath : '/dashboard');
     } catch (submitError) {
       console.error('Authentication submission failed', submitError);
       setError(submitError instanceof Error
@@ -121,7 +127,7 @@ export default function AuthPage({ mode }: AuthPageProps) {
 
         <p className="auth-switch">
           {isSignup ? 'Already have an account?' : 'Need an account?'}{' '}
-          <a href={isSignup ? '/login' : '/signup'}>{isSignup ? 'Sign in' : 'Sign up'}</a>
+          <a href={(isSignup ? '/login' : '/signup') + planQuery}>{isSignup ? 'Sign in' : 'Sign up'}</a>
         </p>
       </section>
     </main>

@@ -51,7 +51,7 @@ const builderItems = [
 
 const faqItems = [
   ['Can guests RSVP per event?', 'Yes. Each guest can see only the events they are invited to and respond event by event.'],
-  ['Can invites be sent on WhatsApp?', 'Yes. The Pro plan is built around WhatsApp sharing, reminders, and personalized invite links.'],
+  ['Can I share invitations on WhatsApp?', 'Yes. Share your wedding website link from your own WhatsApp. With Pro, you can also open a guest’s chat with their personalized invitation or RSVP reminder ready to send.'],
   ['Can I edit after publishing?', 'Yes. You can update sections from the dashboard and preview before sharing again.'],
   ['Can different guests see different functions?', 'Yes. Family, friends, and office guests can each receive the right event list.'],
 ];
@@ -83,10 +83,10 @@ function PromiseSection() {
     <section className="marketing-card-section marketing-promise-section" aria-label="Shaadi Nyota promise">
       <div className="marketing-promise-copy">
         <span className="marketing-kicker">Shaadi Nyota</span>
-        <h1>Create a beautiful wedding invite, share it with guests in one click, and track every RSVP.</h1>
+        <h1>Create a beautiful wedding invite, share it with guests, and track every RSVP.</h1>
         <p>
-          Build a cinematic mobile wedding website, send personalized invite links on WhatsApp,
-          collect event-wise RSVPs, and remind guests automatically.
+          Build a cinematic mobile wedding website, share personalized invite links through your own WhatsApp,
+          and track RSVPs for each event.
         </p>
         <div className="marketing-brand-actions">
           <a href="/create-wedding">Create your invite</a>
@@ -107,7 +107,7 @@ function WhatsAppRsvpSection() {
   return (
     <section className="marketing-card-section marketing-whatsapp-section" aria-label="WhatsApp RSVP workflow">
       <div className="marketing-section-heading">
-        <span className="marketing-kicker">One Click Invites</span>
+        <span className="marketing-kicker">WhatsApp sharing</span>
         <h2>Send the right invite to every guest without chasing spreadsheets.</h2>
       </div>
       <div className="marketing-phone-flow" aria-label="WhatsApp invitation flow">
@@ -119,7 +119,7 @@ function WhatsAppRsvpSection() {
         <article>
           <span>2</span>
           <strong>Share links</strong>
-          <p>Send personalized wedding links on WhatsApp with one action.</p>
+          <p>Open a guest’s chat with their personalized link, then send it from your WhatsApp.</p>
         </article>
         <article>
           <span>3</span>
@@ -129,7 +129,7 @@ function WhatsAppRsvpSection() {
         <article>
           <span>4</span>
           <strong>Remind guests</strong>
-          <p>Send RSVP follow-ups and event reminders through WhatsApp.</p>
+          <p>Open a prefilled RSVP reminder for a guest who hasn’t fully responded and send it from your WhatsApp.</p>
         </article>
       </div>
     </section>
@@ -245,7 +245,7 @@ function PricingMarketingSection() {
         <article className="featured">
           <p>Pro</p>
           <strong>₹5,000</strong>
-          <small>Everything in Basic, plus guests, personalized links, WhatsApp invites, RSVP tracking, and reminders.</small>
+          <small>Everything in Basic, plus guest management, personalized links, RSVP tracking, and manual WhatsApp sharing for invites and reminders.</small>
           <a href="/create-wedding?plan=rsvp">Choose Pro</a>
         </article>
       </div>

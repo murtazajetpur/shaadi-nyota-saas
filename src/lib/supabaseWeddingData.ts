@@ -470,29 +470,37 @@ const normalizeInviteeCountDisplayMode = (value: unknown): InviteeCountDisplayMo
 const mapGuestRows = (
   guests: SupabaseGuestRow[],
   invites: SupabaseGuestEventInviteRow[]
-): WeddingGuest[] => guests.map((guest) => {
-  const guestInvites = invites.filter((invite) => invite.guest_id === guest.id);
-  return {
-    id: guest.id,
-    guestName: guest.guest_name,
-    phone: guest.phone_input ?? (normalizeGuestPhone(guest.phone ?? '') || guest.phone || ''),
-    invitedCount: normalizeInvitedCount(guest.invited_count),
-    category: guest.category ?? '',
-    inviteCode: guest.invite_code,
-    invitedEventIds: guestInvites.map((invite) => invite.event_id),
-    invitedEventCounts: Object.fromEntries(guestInvites.map((invite) => [
-      invite.event_id,
-      normalizeInvitedCount(invite.invited_count ?? guest.invited_count),
-    ])),
-    invitedEventDisplayModes: Object.fromEntries(guestInvites.flatMap((invite) => {
-      const mode = normalizeInviteeCountDisplayMode(invite.invitee_count_display_mode);
-      return mode ? [[invite.event_id, mode]] : [];
-    })),
-    mealPreference: guest.meal_preference ?? '',
-    sourceOpenInvitationId: guest.open_invitation_id ?? undefined,
-    updatedAt: guest.updated_at ?? undefined,
-  };
-});
+): WeddingGuest[] => {
+  const invitesByGuest = new Map<string, SupabaseGuestEventInviteRow[]>();
+  for (const invite of invites) {
+    const guestInvites = invitesByGuest.get(invite.guest_id);
+    if (guestInvites) guestInvites.push(invite);
+    else invitesByGuest.set(invite.guest_id, [invite]);
+  }
+  return guests.map((guest) => {
+    const guestInvites = invitesByGuest.get(guest.id) ?? [];
+    return {
+      id: guest.id,
+      guestName: guest.guest_name,
+      phone: guest.phone_input ?? (normalizeGuestPhone(guest.phone ?? '') || guest.phone || ''),
+      invitedCount: normalizeInvitedCount(guest.invited_count),
+      category: guest.category ?? '',
+      inviteCode: guest.invite_code,
+      invitedEventIds: guestInvites.map((invite) => invite.event_id),
+      invitedEventCounts: Object.fromEntries(guestInvites.map((invite) => [
+        invite.event_id,
+        normalizeInvitedCount(invite.invited_count ?? guest.invited_count),
+      ])),
+      invitedEventDisplayModes: Object.fromEntries(guestInvites.flatMap((invite) => {
+        const mode = normalizeInviteeCountDisplayMode(invite.invitee_count_display_mode);
+        return mode ? [[invite.event_id, mode]] : [];
+      })),
+      mealPreference: guest.meal_preference ?? '',
+      sourceOpenInvitationId: guest.open_invitation_id ?? undefined,
+      updatedAt: guest.updated_at ?? undefined,
+    };
+  });
+};
 
 const mapOpenInvitationRow = (row: SupabaseOpenInvitationRow): OpenInvitation => ({
   id: row.id,
@@ -607,6 +615,21 @@ const mapWeddingBundle = (
   };
 };
 
+async function readWeddingRows<Row>(readPage: (from: number, to: number) => PromiseLike<{
+  data: Row[] | null;
+  error: { message: string } | null;
+}>) {
+  const pageSize = 500;
+  const rows: Row[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await readPage(offset, offset + pageSize - 1);
+    if (error) return { rows: [], error: error.message };
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < pageSize) return { rows, error: '' };
+  }
+}
+
 export async function loadSupabaseWeddingBundle(
   weddingId: string,
   options: { includeGuests?: boolean; signal?: AbortSignal; client?: SupabaseClient } = {}
@@ -637,21 +660,23 @@ export async function loadSupabaseWeddingBundle(
   let invites: SupabaseGuestEventInviteRow[] = [];
 
   if (options.includeGuests) {
-    const guestsQuery = client.from('guests').select('*').eq('wedding_id', weddingId).order('created_at', { ascending: false });
-    const invitesQuery = client.from('guest_event_invites').select('*').eq('wedding_id', weddingId);
-    if (options.signal) {
-      guestsQuery.abortSignal(options.signal);
-      invitesQuery.abortSignal(options.signal);
-    }
-
-    const [{ data: guestRows, error: guestsError }, { data: inviteRows, error: invitesError }] = await Promise.all([
-      guestsQuery,
-      invitesQuery,
+    const [guestResult, inviteResult] = await Promise.all([
+      readWeddingRows<SupabaseGuestRow>((from, to) => {
+        const query = client.from('guests').select('*').eq('wedding_id', weddingId)
+          .order('created_at', { ascending: false }).order('id').range(from, to);
+        if (options.signal) query.abortSignal(options.signal);
+        return query.overrideTypes<SupabaseGuestRow[], { merge: false }>();
+      }),
+      readWeddingRows<SupabaseGuestEventInviteRow>((from, to) => {
+        const query = client.from('guest_event_invites').select('*').eq('wedding_id', weddingId)
+          .order('guest_id').order('event_id').range(from, to);
+        if (options.signal) query.abortSignal(options.signal);
+        return query.overrideTypes<SupabaseGuestEventInviteRow[], { merge: false }>();
+      }),
     ]);
-    if (guestsError) return { wedding: null, error: guestsError.message };
-    if (invitesError) return { wedding: null, error: invitesError.message };
-    guests = (guestRows ?? []) as SupabaseGuestRow[];
-    invites = (inviteRows ?? []) as SupabaseGuestEventInviteRow[];
+    if (guestResult.error || inviteResult.error) return { wedding: null, error: guestResult.error || inviteResult.error };
+    guests = guestResult.rows;
+    invites = inviteResult.rows;
   }
 
   return {
@@ -756,23 +781,23 @@ const isMissingOpenInvitationMigration = (message?: string | null) => {
 const openInvitationManagementError = (message?: string | null) => {
   const normalized = message?.toLowerCase() ?? '';
   if (isMissingOpenInvitationMigration(message)) {
-    return 'Open Invitations are not available yet. Run supabase/add_open_invitations.sql and try again.';
+    return 'Group invitations are not available yet. Run supabase/add_open_invitations.sql and try again.';
   }
-  if (normalized.includes('pro plan')) return 'Open Invitations are available on the Pro plan.';
-  if (normalized.includes('access denied')) return 'You do not have access to manage Open Invitations for this wedding.';
-  if (normalized.includes('select at least one event')) return 'Select at least one event for this Open Invitation.';
+  if (normalized.includes('pro plan')) return 'Group invitations are available on the Pro plan.';
+  if (normalized.includes('access denied')) return 'You do not have access to manage group invitations for this wedding.';
+  if (normalized.includes('select at least one event')) return 'Select at least one event for this group invitation.';
   if (normalized.includes('maximum group size')) return 'Maximum group size must be between 1 and 20.';
   if (normalized.includes('does not belong')) return 'One or more selected events no longer belong to this wedding. Refresh and try again.';
-  return message || 'The Open Invitation could not be saved. Please try again.';
+  return message || 'The group invitation could not be saved. Please try again.';
 };
 
 const publicOpenInvitationError = (message?: string | null) => {
   const normalized = message?.toLowerCase() ?? '';
   if (isMissingOpenInvitationMigration(message)) {
-    return 'This Open Invitation is not available yet. Please contact the couple.';
+    return 'This group invitation is not available yet. Please contact the couple.';
   }
   if (normalized.includes('invalid, paused, or expired')) {
-    return 'This Open Invitation is invalid, paused, or has expired.';
+    return 'This group invitation is invalid, paused, or has expired.';
   }
   if (normalized.includes('connected to another invitation')) {
     return 'This mobile number is already linked to another wedding invitation. Please use that invitation link or contact the couple.';
@@ -1719,21 +1744,38 @@ export async function deleteSupabaseGuest(weddingId: string, guestId: string) {
   return deleteSupabaseGuests(weddingId, [guestId]);
 }
 
-export async function deleteSupabaseGuests(weddingId: string, guestIds: string[]) {
-  if (!supabase) return { error: 'Supabase is not configured.', detail: '', result: null };
+export async function deleteSupabaseGuests(
+  weddingId: string,
+  guestIds: string[],
+  options: { client?: SupabaseClient } = {},
+) {
+  const client = options.client ?? supabase;
+  if (!client) return { error: 'Supabase is not configured.', detail: '', result: null };
   const candidateGuestIds = Array.from(new Set(guestIds.filter(isUuid)));
-  const currentGuestLookup = await loadCurrentGuestIdSet(weddingId);
-  const guestIdsToDelete = currentGuestLookup.error
-    ? candidateGuestIds
-    : candidateGuestIds.filter((guestId) => currentGuestLookup.ids.has(guestId));
+  const draftClientIds = Array.from(new Set(guestIds.filter((id) => !isUuid(id))));
+  const guestIdsToDelete = new Set<string>();
+  const guestLookups = [
+    { column: 'id', ids: candidateGuestIds },
+    // A create can commit even when the client never receives the new database ID.
+    { column: 'client_ref', ids: draftClientIds },
+  ];
+  const lookupBatchSize = 100;
+  for (const { column, ids } of guestLookups) {
+    for (let index = 0; index < ids.length; index += lookupBatchSize) {
+      const batch = ids.slice(index, index + lookupBatchSize);
+      const { data, error } = await client.from('guests').select('id').eq('wedding_id', weddingId).in(column, batch);
+      if (error) return { error: transactionalSaveError(error.message), detail: error.message, result: null };
+      for (const row of data ?? []) guestIdsToDelete.add(String(row.id));
+    }
+  }
 
-  if (!guestIdsToDelete.length) {
+  if (!guestIdsToDelete.size) {
     return { error: '', detail: '', result: { success: true, deleted_guests: 0, removed_guest_invites: 0, removed_rsvp_responses: 0 } };
   }
 
-  const { data, error } = await supabase.rpc('delete_wedding_guests_transactional', {
+  const { data, error } = await client.rpc('delete_wedding_guests_transactional', {
     target_wedding_id: weddingId,
-    guest_ids: guestIdsToDelete,
+    guest_ids: [...guestIdsToDelete],
   });
   return {
     error: error ? transactionalSaveError(error.message) : '',
@@ -1797,39 +1839,23 @@ export async function loadSupabaseRsvpResponses(
   weddingSlug: string,
   guests: WeddingGuest[]
 ) {
-  if (!supabase) return { responses: [], error: 'Supabase is not configured.' };
+  const client = supabase;
+  if (!client) return { responses: [], error: 'Supabase is not configured.' };
 
-  const { data, error } = await supabase
-    .from('rsvp_responses')
-    .select('wedding_id,guest_id,event_id,status,attending_count,updated_at')
-    .eq('wedding_id', weddingId);
-
-  if (error && error.message.toLowerCase().includes('attending_count')) {
-    const fallback = await supabase
-      .from('rsvp_responses')
-      .select('wedding_id,guest_id,event_id,status,updated_at')
-      .eq('wedding_id', weddingId);
-    if (fallback.error) return { responses: [], error: fallback.error.message };
-    const guestById = new Map(guests.map((guest) => [guest.id, guest]));
-    const responses = ((fallback.data ?? []) as SupabaseRsvpResponseRow[]).map((response): StoredRsvpResponse => {
-      const guest = guestById.get(response.guest_id);
-      return {
-        weddingSlug,
-        inviteCode: guest?.inviteCode ?? '',
-        guestId: response.guest_id,
-        eventId: response.event_id,
-        status: response.status,
-        mealPreference: guest?.mealPreference ?? '',
-        updatedAt: response.updated_at ?? '',
-      };
-    });
-    return { responses, error: '' };
-  }
-
-  if (error) return { responses: [], error: error.message };
+  const selectResponses = (includeAttendingCount: boolean) => {
+    const columns = includeAttendingCount
+      ? 'wedding_id,guest_id,event_id,status,updated_at,attending_count'
+      : 'wedding_id,guest_id,event_id,status,updated_at';
+    return readWeddingRows<SupabaseRsvpResponseRow>((from, to) => client.from('rsvp_responses').select(columns)
+      .eq('wedding_id', weddingId).order('guest_id').order('event_id').range(from, to)
+      .overrideTypes<SupabaseRsvpResponseRow[], { merge: false }>());
+  };
+  let result = await selectResponses(true);
+  if (result.error.toLowerCase().includes('attending_count')) result = await selectResponses(false);
+  if (result.error) return { responses: [], error: result.error };
 
   const guestById = new Map(guests.map((guest) => [guest.id, guest]));
-  const responses = ((data ?? []) as SupabaseRsvpResponseRow[]).map((response): StoredRsvpResponse => {
+  const responses = result.rows.map((response): StoredRsvpResponse => {
     const guest = guestById.get(response.guest_id);
     return {
       weddingSlug,

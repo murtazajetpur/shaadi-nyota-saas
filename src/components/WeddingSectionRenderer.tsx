@@ -17,6 +17,7 @@ interface ClassicWeddingSectionRendererProps {
   guest?: WeddingGuest;
   personalizedInviteMode?: boolean;
   showStoryScrollPrompt?: boolean;
+  hidePublicRsvpPrompt?: boolean;
   openInvitation?: PublicOpenInvitation;
 }
 
@@ -87,6 +88,7 @@ export default function WeddingSectionRenderer({
   guest,
   personalizedInviteMode = false,
   showStoryScrollPrompt = false,
+  hidePublicRsvpPrompt = false,
   openInvitation,
 }: ClassicWeddingSectionRendererProps) {
   const enabledSections = sections
@@ -114,7 +116,7 @@ export default function WeddingSectionRenderer({
           case 'events':
             return renderEventsSection(section, renderContext);
           case 'rsvp':
-            return renderRsvpSection(section, renderContext);
+            return hidePublicRsvpPrompt ? null : renderRsvpSection(section, renderContext);
           case 'closing':
             return renderClosingSection(section, renderContext);
           default:
