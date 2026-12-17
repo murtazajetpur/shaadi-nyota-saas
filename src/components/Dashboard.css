@@ -5582,10 +5582,10 @@
     min-width: 720px;
 }
 
-.guest-roster-table-wrap .guest-table th:nth-child(1) { width: 25%; }
+.guest-roster-table-wrap .guest-table th:nth-child(1) { width: 37%; }
 .guest-roster-table-wrap .guest-table th:nth-child(2) { width: 19%; }
-.guest-roster-table-wrap .guest-table th:nth-child(3) { width: 24%; }
-.guest-roster-table-wrap .guest-table th:nth-child(4) { width: 32%; }
+.guest-roster-table-wrap .guest-table th:nth-child(3) { width: 22%; }
+.guest-roster-table-wrap .guest-table th:nth-child(4) { width: 22%; }
 
 @media (max-width: 860px) {
     .dashboard-page {

@@ -429,6 +429,23 @@
 
 .guest-row-edit-heading.guest-identity-heading {
     grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+}
+
+.guest-identity-heading > strong {
+    line-height: 1.3;
+    align-self: center;
+}
+
+@media (max-width: 1150px) {
+    .guest-row-edit-heading.guest-identity-heading {
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .guest-identity-heading > .guest-row-edit-button {
+        grid-column: 2;
+        justify-self: start;
+    }
 }
 
 .guest-row-edit-button {
@@ -1194,12 +1211,12 @@
 
 .guest-invitation-sharing .guest-invitation-send-buttons {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+    grid-template-columns: minmax(0, 1fr);
 }
 
 .guest-invitation-send-buttons :is(a, button) {
-    justify-content: center;
-    text-align: center;
+    justify-content: flex-start;
+    text-align: start;
     line-height: 1.3;
 }
 
@@ -1447,6 +1464,15 @@
 
     .guest-row-edit-button {
         min-height: 44px;
+    }
+
+    .guest-mobile-card-header {
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .guest-mobile-card-header > .guest-row-edit-button {
+        grid-column: 2;
+        justify-self: start;
     }
 
     .guest-mobile-card-summary .guest-identity-details {
