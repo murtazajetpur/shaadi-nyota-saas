@@ -1160,6 +1160,8 @@ export default function Dashboard({
         Object.fromEntries(restoredDirtyGuestIds.map((guestId) => [guestId, { phase: 'pending' as const }]))
     ));
     const [isSavingDashboard, setIsSavingDashboard] = useState(false);
+    const [isRequestingVerification, setIsRequestingVerification] = useState(false);
+    const paymentVerificationInFlight = useRef(false);
     const [isDeletingGuests, setIsDeletingGuests] = useState(false);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(restoredHasUnsavedChanges);
     const [saveStatus, setSaveStatus] = useState('');
@@ -3971,36 +3973,42 @@ export default function Dashboard({
     };
 
     const handlePaymentVerificationRequest = async () => {
+        if (paymentVerificationInFlight.current) return;
+        paymentVerificationInFlight.current = true;
+        setIsRequestingVerification(true);
         setSaveError('');
         setSaveErrorDetail('');
         setSaveStatus('Requesting payment verification...');
-
-        if (supabaseWeddingId) {
-            const result = await updateWeddingPaymentStatus({
-                weddingId: supabaseWeddingId,
-                paymentStatus: 'manual_pending',
-            });
-
-            if (result.error) {
-                setSaveStatus('');
-                setSaveErrorDetail(result.error);
-                setSaveError('Could not request payment verification. If Supabase says the status is invalid, run the manual payment status migration SQL.');
-                return;
+        try {
+            let paymentStatus: SampleWeddingData['wedding']['paymentStatus'] = 'manual_pending';
+            if (supabaseWeddingId) {
+                const result = await updateWeddingPaymentStatus({
+                    weddingId: supabaseWeddingId,
+                    paymentStatus: 'manual_pending',
+                });
+                if (result.error || !result.paymentStatus) {
+                    setSaveStatus('');
+                    setSaveErrorDetail(result.error ?? '');
+                    setSaveError('Could not request payment verification. Please try again.');
+                    return;
+                }
+                paymentStatus = result.paymentStatus;
             }
 
+            const nextWedding: SampleWeddingData = {
+                ...weddingDataRef.current,
+                wedding: { ...weddingDataRef.current.wedding, paymentStatus },
+            };
+            weddingDataRef.current = nextWedding;
+            setWeddingData(nextWedding);
+            syncDashboardDirtyState();
+            setSaveStatus(paymentStatus === 'paid'
+                ? 'Payment is already verified.'
+                : 'Verification request submitted. We will review your payment and make the website live within 24-48 hours.');
+        } finally {
+            paymentVerificationInFlight.current = false;
+            setIsRequestingVerification(false);
         }
-
-        const nextWedding: SampleWeddingData = {
-            ...weddingDataRef.current,
-            wedding: {
-                ...weddingDataRef.current.wedding,
-                paymentStatus: 'manual_pending',
-            },
-        };
-        weddingDataRef.current = nextWedding;
-        setWeddingData(nextWedding);
-        syncDashboardDirtyState();
-        setSaveStatus('Verification request submitted. We will review your payment and make the website live within 24-48 hours.');
     };
 
     const toggleGuestSelection = (guestId: string) => {
@@ -4238,7 +4246,8 @@ export default function Dashboard({
                         <details id="workspace-billing" className="workspace-fold" open={websiteActivationState === 'unpaid' || undefined}>
                             <summary>Plan & billing <span>{getPackageDisplayLabel(weddingData.wedding.packageType)} · {paymentStatusLabels[weddingData.wedding.paymentStatus]}</span></summary>
                             <ManualPaymentCard packageType={weddingData.wedding.packageType} paymentStatus={weddingData.wedding.paymentStatus}
-                                whatsAppContext={paymentWhatsAppContext} onRequestVerification={handlePaymentVerificationRequest} />
+                                whatsAppContext={paymentWhatsAppContext} onRequestVerification={handlePaymentVerificationRequest}
+                                isRequestingVerification={isRequestingVerification} />
                             {showPlanUpgrade && <RsvpUpgradeCard whatsAppContext={paymentWhatsAppContext} />}
                         </details>
                         {validationCount > 0 && (
@@ -5973,11 +5982,13 @@ function ManualPaymentCard({
     paymentStatus,
     whatsAppContext,
     onRequestVerification,
+    isRequestingVerification,
 }: {
     packageType: SampleWeddingData['wedding']['packageType'];
     paymentStatus: SampleWeddingData['wedding']['paymentStatus'];
     whatsAppContext: PaymentWhatsAppContext;
     onRequestVerification: () => void;
+    isRequestingVerification?: boolean;
 }) {
     const plan = packageDetails[packageType];
     const isPaid = paymentStatus === 'paid';
@@ -6019,8 +6030,8 @@ function ManualPaymentCard({
                     </a>
                 )}
                 {!isPaid && !isPending && (
-                    <button className="dashboard-primary-btn" type="button" onClick={onRequestVerification}>
-                        Request verification
+                    <button className="dashboard-primary-btn" type="button" disabled={isRequestingVerification} onClick={onRequestVerification}>
+                        {isRequestingVerification ? 'Requesting…' : 'Request verification'}
                     </button>
                 )}
             </div>

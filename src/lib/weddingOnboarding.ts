@@ -224,21 +224,25 @@ export const updateWeddingShell = async (input: UpdateWeddingShellInput) => {
 };
 
 export const updateWeddingPaymentStatus = async (input: UpdateWeddingPaymentInput) => {
-  if (!supabase) return { error: 'Supabase is not configured.' };
+  if (!supabase) return { error: 'Supabase is not configured.', paymentStatus: null };
 
   if (input.paymentStatus !== 'manual_pending') {
-    return { error: 'Couples can only request payment verification from the dashboard.' };
+    return { error: 'Couples can only request payment verification from the dashboard.', paymentStatus: null };
   }
 
-  const { error } = await supabase.rpc('request_payment_verification', {
-    wedding_id: input.weddingId,
-  });
-
-  if (error) {
-    return { error: error.message };
+  try {
+    const { data, error } = await supabase.rpc('request_payment_verification', {
+      wedding_id: input.weddingId,
+    });
+    if (error) return { error: error.message, paymentStatus: null };
+    const status: unknown = data?.payment_status;
+    if (status === 'paid' || status === 'manual_pending' || status === 'ref_pending') {
+      return { error: null, paymentStatus: status as PaymentStatus };
+    }
+    return { error: 'Could not confirm the payment verification request. Please try again.', paymentStatus: null };
+  } catch {
+    return { error: 'Could not request payment verification. Please try again.', paymentStatus: null };
   }
-
-  return { error: null };
 };
 
 export const getOwnedWeddingForCurrentUser = async () => {

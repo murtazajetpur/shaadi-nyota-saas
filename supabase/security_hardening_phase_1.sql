@@ -114,11 +114,10 @@ as $$
 declare
   target_wedding public.weddings%rowtype;
 begin
-  select *
-  into target_wedding
+  select * into target_wedding
   from public.weddings
-  where id = $1
-    and owner_id = auth.uid();
+  where id = $1 and owner_id = auth.uid()
+  for update;
 
   if not found then
     raise exception 'Wedding not found or access denied.' using errcode = '42501';
@@ -128,8 +127,11 @@ begin
     return jsonb_build_object('success', false, 'payment_status', 'paid', 'message', 'Payment is already verified.');
   end if;
 
-  perform set_config('app.allow_payment_verification_request', 'on', true);
+  if target_wedding.payment_status in ('manual_pending', 'ref_pending') then
+    return jsonb_build_object('success', true, 'payment_status', target_wedding.payment_status);
+  end if;
 
+  perform set_config('app.allow_payment_verification_request', 'on', true);
   update public.weddings
   set payment_status = 'manual_pending'
   where id = target_wedding.id;
