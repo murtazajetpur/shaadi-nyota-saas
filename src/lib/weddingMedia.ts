@@ -229,6 +229,7 @@ export const uploadWeddingMedia = async ({
   const storagePath = `${basePath}/image.${processed.extension}`;
   const thumbnailPath = `${basePath}/thumbnail.${processed.extension}`;
   const uploadedPaths: string[] = [];
+  let metadataWriteStarted = false;
 
   const uploadObject = async (path: string, blob: Blob) => {
     const { error } = await client.storage.from(WEDDING_MEDIA_BUCKET).upload(path, blob, {
@@ -245,6 +246,7 @@ export const uploadWeddingMedia = async ({
     await uploadObject(thumbnailPath, processed.thumbnailBlob);
     const publicUrl = client.storage.from(WEDDING_MEDIA_BUCKET).getPublicUrl(storagePath).data.publicUrl;
     const thumbnailUrl = client.storage.from(WEDDING_MEDIA_BUCKET).getPublicUrl(thumbnailPath).data.publicUrl;
+    metadataWriteStarted = true;
     const { data, error } = await client
       .from('wedding_media')
       .insert({
@@ -268,7 +270,28 @@ export const uploadWeddingMedia = async ({
     if (error) throw error;
     return { asset: mapWeddingMediaRow(data as WeddingMediaRow), error: '', detail: '' };
   } catch (error) {
-    if (uploadedPaths.length) await client.storage.from(WEDDING_MEDIA_BUCKET).remove(uploadedPaths);
+    let canCleanUp = !metadataWriteStarted;
+    if (metadataWriteStarted) {
+      // An interrupted response may hide a successful database insert.
+      // Keep the images if the metadata row exists or cannot be checked.
+      try {
+        const existing = await client.from('wedding_media').select('*')
+          .eq('wedding_id', weddingId).eq('id', mediaId).maybeSingle();
+        if (!existing.error && existing.data) {
+          return { asset: mapWeddingMediaRow(existing.data as WeddingMediaRow), error: '', detail: '' };
+        }
+        canCleanUp = !existing.error;
+      } catch {
+        canCleanUp = false;
+      }
+    }
+    if (canCleanUp && uploadedPaths.length) {
+      try {
+        await client.storage.from(WEDDING_MEDIA_BUCKET).remove(uploadedPaths);
+      } catch {
+        console.warn('Could not clean up interrupted image upload.');
+      }
+    }
     const detail = getErrorMessage(error);
     const normalized = detail.toLowerCase();
     const friendlyError = isMissingMediaTableError(detail)

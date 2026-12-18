@@ -115,6 +115,19 @@ export const createSlugFromNames = (brideName: string, groomName: string) => {
     .replace(/-{2,}/g, '-');
 };
 
+const reservedWeddingSlugs = new Set([
+  'admin', 'api', 'assets', 'checkout', 'create-wedding', 'dashboard', 'forgot-password',
+  'login', 'marketing-envelope-preview', 'privacy-policy', 'refund-policy', 'reset-password',
+  'signup', 'templates', 'terms',
+]);
+
+export function validateWeddingSlug(slug: string): string {
+  if (!slug.trim()) return 'Website address is required.';
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return 'Use lowercase letters, numbers, and hyphens only.';
+  if (reservedWeddingSlugs.has(slug)) return 'This website address is reserved. Please choose a different address.';
+  return '';
+}
+
 export const buildWeddingShellFromRow = (row: OwnedWeddingRow): SampleWeddingData => {
   const fallback = cloneWedding(sampleWeddingData);
   const displayName = row.display_name || [row.groom_name, row.bride_name].filter(Boolean).join(' & ') || 'Your Wedding';
@@ -177,6 +190,8 @@ export const getOwnedWeddingForUser = async (
 };
 
 export const updateWeddingShell = async (input: UpdateWeddingShellInput) => {
+  const slugError = validateWeddingSlug(input.slug);
+  if (slugError) return { error: slugError };
   if (!supabase) return { error: 'Supabase is not configured.' };
 
   const { error } = await supabase
@@ -238,7 +253,12 @@ export const getOwnedWeddingForCurrentUser = async () => {
 };
 
 export const createWeddingShell = async (input: CreateWeddingInput) => {
+  const slugError = validateWeddingSlug(input.slug);
+  if (slugError) return { wedding: null, error: slugError };
   if (!supabase) return { wedding: null, error: 'Supabase is not configured.' };
+  const existing = await getOwnedWeddingForUser(input.ownerId);
+  if (existing.error) return { wedding: null, error: 'Could not check your existing wedding. Please try again.' };
+  if (existing.wedding) return { wedding: existing.wedding, error: null };
   const templateDefaults = getTemplateCreationDefaults(input.themeKey);
 
   const { data: wedding, error: weddingError } = await supabase
@@ -260,6 +280,9 @@ export const createWeddingShell = async (input: CreateWeddingInput) => {
     .single();
 
   if (weddingError || !wedding) {
+    // A response can be lost after the database has created the wedding.
+    const latest = await getOwnedWeddingForUser(input.ownerId);
+    if (latest.wedding) return { wedding: latest.wedding, error: null };
     return {
       wedding: null,
       error: weddingError?.code === '23505'
@@ -318,7 +341,9 @@ export const createWeddingShell = async (input: CreateWeddingInput) => {
     });
 
   if (settingsError) {
-    return { wedding: null, error: settingsError.message };
+    // The wedding was created. Dashboard settings can be saved on its first
+    // edit, so avoid encouraging the customer to create a second wedding.
+    console.warn('Could not initialize wedding settings', settingsError.message);
   }
 
   return {

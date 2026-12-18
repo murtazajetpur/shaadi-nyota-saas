@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import './Admin.css';
 import { RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -24,6 +24,7 @@ import {
 import { packageDetails, paymentStatusLabels } from '../data/paymentConfig';
 import { deleteAdminWedding } from '../lib/adminWeddingManagement';
 import { isSupabaseConfigured, supabase } from '../lib/supabaseClient';
+import { readPagedRows } from '../lib/pagedRows';
 
 type WebsiteStatus = 'draft' | 'published' | 'suspended';
 type PaymentFilter = 'all' | PaymentStatus;
@@ -212,7 +213,7 @@ const mockWeddingToRecord = (wedding: SampleWeddingData, rsvpResponses: StoredRs
 
 const supabaseWeddingToRecord = (
     wedding: SupabaseWeddingRow,
-    counts: { guestCount?: number; invitedCount?: number; responseCount?: number; eventCount?: number } = {}
+    counts: { guestCount?: number | null; invitedCount?: number | null; responseCount?: number | null; eventCount?: number | null } = {}
 ): AdminWeddingRecord => {
     const displayName = wedding.display_name || [wedding.groom_name, wedding.bride_name].filter(Boolean).join(' & ') || 'Untitled wedding';
 
@@ -227,10 +228,10 @@ const supabaseWeddingToRecord = (
         themeKey: wedding.theme_key || 'palace-door-opening',
         createdAt: wedding.created_at,
         publishedAt: wedding.published_at,
-        guestCount: counts.guestCount ?? 0,
-        invitedCount: counts.invitedCount ?? 0,
-        responseCount: counts.responseCount ?? 0,
-        eventCount: counts.eventCount ?? 0,
+        guestCount: counts.guestCount ?? null,
+        invitedCount: counts.invitedCount ?? null,
+        responseCount: counts.responseCount ?? null,
+        eventCount: counts.eventCount ?? null,
         guestRecordLimit: wedding.guest_record_limit ?? DEFAULT_GUEST_RECORD_LIMIT,
         inviteeLimit: wedding.invitee_limit ?? DEFAULT_INVITEE_LIMIT,
     };
@@ -252,11 +253,12 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
     const userId = user?.id;
     const [mockWeddings, setMockWeddings] = useState<SampleWeddingData[]>(loadMockWeddings);
     const [adminWeddings, setAdminWeddings] = useState<AdminWeddingRecord[]>([]);
-    const [dataSource, setDataSource] = useState<AdminDataSource>('mock');
+    const [dataSource, setDataSource] = useState<AdminDataSource>(isSupabaseConfigured ? 'supabase' : 'mock');
     const [rsvpResponses, setRsvpResponses] = useState<StoredRsvpResponse[]>(loadStoredRsvpResponses);
     const [saveStatus, setSaveStatus] = useState('Admin data ready');
     const [devWarning, setDevWarning] = useState('');
-    const [isLoadingWeddings, setIsLoadingWeddings] = useState(false);
+    const [isLoadingWeddings, setIsLoadingWeddings] = useState(isSupabaseConfigured);
+    const latestLoad = useRef(0);
     const [expandedSlug, setExpandedSlug] = useState<string | null>(null);
     const [settingsFocus, setSettingsFocus] = useState<SettingsFocus>(null);
     const [queue, setQueue] = useState<'all' | 'review' | 'publish' | 'live'>('all');
@@ -278,65 +280,76 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
             return;
         }
 
+        const loadId = ++latestLoad.current;
+        const client = supabase;
         setIsLoadingWeddings(true);
-        const { data, error } = await supabase
+        const { rows: weddings, error } = await readPagedRows<SupabaseWeddingRow>((from, to) => client
             .from('weddings')
             .select('id, owner_id, slug, package_type, status, payment_status, bride_name, groom_name, display_name, page_title, theme_key, guest_record_limit, invitee_limit, published_at, created_at')
-            .order('created_at', { ascending: false });
+            .order('created_at', { ascending: false }).order('id').range(from, to)
+            .overrideTypes<SupabaseWeddingRow[], { merge: false }>());
+        if (loadId !== latestLoad.current) return;
 
         if (error) {
             setIsLoadingWeddings(false);
             setDataSource('supabase');
             setAdminWeddings([]);
-            console.warn('Could not load admin data', error.message);
+            console.warn('Could not load admin data', error);
             setDevWarning('Could not load admin data. Check admin RLS policies and try again.');
             setSaveStatus('Could not load admin data');
             return;
         }
 
-        const weddings = (data ?? []) as SupabaseWeddingRow[];
         const weddingIds = weddings.map((wedding) => wedding.id);
-        const countMap = new Map<string, { guestCount: number; invitedCount: number; responseCount: number; eventCount: number }>();
+        type Counts = { guestCount: number | null; invitedCount: number | null; responseCount: number | null; eventCount: number | null };
+        const countMap = new Map<string, Counts>();
         weddingIds.forEach((id) => countMap.set(id, { guestCount: 0, invitedCount: 0, responseCount: 0, eventCount: 0 }));
         const countErrors: string[] = [];
 
         if (weddingIds.length) {
             const [guestsResult, responsesResult, eventsResult] = await Promise.all([
-                supabase.from('guests').select('wedding_id,invited_count').in('wedding_id', weddingIds),
-                supabase.from('rsvp_responses').select('wedding_id').in('wedding_id', weddingIds),
-                supabase.from('events').select('wedding_id').in('wedding_id', weddingIds),
+                readPagedRows<{ wedding_id: string; invited_count: number }>((from, to) => client.from('guests')
+                    .select('wedding_id,invited_count').order('id').range(from, to)),
+                readPagedRows<{ wedding_id: string }>((from, to) => client.from('rsvp_responses')
+                    .select('wedding_id').order('id').range(from, to)),
+                readPagedRows<{ wedding_id: string }>((from, to) => client.from('events')
+                    .select('wedding_id').order('id').range(from, to)),
             ]);
 
             if (!guestsResult.error) {
-                (guestsResult.data ?? []).forEach((guest) => {
+                guestsResult.rows.forEach((guest) => {
                     const counts = countMap.get(guest.wedding_id as string);
                     if (!counts) return;
-                    counts.guestCount += 1;
-                    counts.invitedCount += Number(guest.invited_count ?? 0);
+                    counts.guestCount = (counts.guestCount ?? 0) + 1;
+                    counts.invitedCount = (counts.invitedCount ?? 0) + Number(guest.invited_count ?? 0);
                 });
             } else {
-                countErrors.push(`Guest counts failed: ${guestsResult.error.message}`);
+                countMap.forEach(counts => { counts.guestCount = null; counts.invitedCount = null; });
+                countErrors.push(`Guest counts failed: ${guestsResult.error}`);
             }
 
             if (!responsesResult.error) {
-                (responsesResult.data ?? []).forEach((response) => {
+                responsesResult.rows.forEach((response) => {
                     const counts = countMap.get(response.wedding_id as string);
-                    if (counts) counts.responseCount += 1;
+                    if (counts) counts.responseCount = (counts.responseCount ?? 0) + 1;
                 });
             } else {
-                countErrors.push(`RSVP counts failed: ${responsesResult.error.message}`);
+                countMap.forEach(counts => { counts.responseCount = null; });
+                countErrors.push(`RSVP counts failed: ${responsesResult.error}`);
             }
 
             if (!eventsResult.error) {
-                (eventsResult.data ?? []).forEach((event) => {
+                eventsResult.rows.forEach((event) => {
                     const counts = countMap.get(event.wedding_id as string);
-                    if (counts) counts.eventCount += 1;
+                    if (counts) counts.eventCount = (counts.eventCount ?? 0) + 1;
                 });
             } else {
-                countErrors.push(`Event counts failed: ${eventsResult.error.message}`);
+                countMap.forEach(counts => { counts.eventCount = null; });
+                countErrors.push(`Event counts failed: ${eventsResult.error}`);
             }
         }
 
+        if (loadId !== latestLoad.current) return;
         setIsLoadingWeddings(false);
         setDataSource('supabase');
         setAdminWeddings(weddings.map((wedding) => supabaseWeddingToRecord(wedding, countMap.get(wedding.id))));
@@ -411,13 +424,16 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
     const updateSupabaseWedding = async (id: string, values: Partial<SupabaseWeddingRow>) => {
         if (!supabase) return;
 
-        const { error } = await supabase
+        const { data, error } = await supabase
             .from('weddings')
             .update(values)
-            .eq('id', id);
+            .eq('id', id)
+            .select('id')
+            .maybeSingle();
 
-        if (error) {
-            setDevWarning(`Supabase update failed: ${error.message}`);
+        if (error || !data) {
+            setSaveStatus('Could not save');
+            setDevWarning(`Wedding update failed: ${error?.message ?? 'The wedding is no longer available.'}`);
             return;
         }
 
@@ -446,9 +462,14 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
         rawValue: number
     ) => {
         const isGuestRecordLimit = field === 'guestRecordLimit';
-        const currentUsage = isGuestRecordLimit ? (record.guestCount ?? 0) : (record.invitedCount ?? 0);
+        const currentUsage = isGuestRecordLimit ? record.guestCount : record.invitedCount;
+        if (currentUsage === null) {
+            setDevWarning('Guest counts are unavailable. Refresh the wedding list before changing limits.');
+            return;
+        }
         const maximum = isGuestRecordLimit ? MAX_GUEST_RECORD_LIMIT : MAX_INVITEE_LIMIT;
         const value = Math.max(currentUsage, Math.min(maximum, Math.floor(rawValue || currentUsage || 1)));
+        if (value === record[field]) return;
         const column = isGuestRecordLimit ? 'guest_record_limit' : 'invitee_limit';
 
         if (dataSource === 'supabase') {
@@ -630,7 +651,11 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
     }
 
     const handleLogout = async () => {
-        await signOut();
+        const result = await signOut();
+        if (result.error) {
+            setDevWarning('Could not sign out. Please try again.');
+            return;
+        }
         window.location.href = '/login';
     };
 
@@ -746,7 +771,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                                     </td>
                                     <td data-label="Payment"><StatusBadge tone={wedding.paymentStatus}>{paymentStatusLabels[wedding.paymentStatus]}</StatusBadge></td>
                                     <td data-label="Website"><StatusBadge tone={wedding.websiteStatus}>{wedding.websiteStatus === 'published' ? 'Live' : wedding.websiteStatus === 'suspended' ? 'Suspended' : 'Draft'}</StatusBadge><small>Created {formatDate(wedding.createdAt)}</small></td>
-                                    <td data-label="Activity" className="admin-activity-cell">{wedding.guestCount ?? 0} families · {wedding.invitedCount ?? 0} invited<small>{wedding.responseCount ?? 0} RSVPs</small></td>
+                                    <td data-label="Activity" className="admin-activity-cell">{wedding.guestCount ?? '—'} families · {wedding.invitedCount ?? '—'} invited<small>{wedding.responseCount ?? '—'} RSVPs</small></td>
                                     <td className="admin-actions-cell">
                                         <div className="admin-row-actions">
                                             {needsReview(wedding) && <button type="button" className="admin-next-action" onClick={() => openWeddingSettings(wedding, "payment")}>Review payment</button>}
@@ -795,6 +820,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                                 <input key={selectedWedding.id + "-guest-limit-" + selectedWedding.guestRecordLimit}
                                     type="number"
                                     min={Math.max(1, selectedWedding.guestCount ?? 0)}
+                                    disabled={selectedWedding.guestCount === null || isLoadingWeddings}
                                     max={MAX_GUEST_RECORD_LIMIT}
                                     defaultValue={selectedWedding.guestRecordLimit}
                                     onBlur={(event) => changeGuestCapacity(selectedWedding, "guestRecordLimit", Number(event.target.value))}
@@ -805,6 +831,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                                 <input key={selectedWedding.id + "-invitee-limit-" + selectedWedding.inviteeLimit}
                                     type="number"
                                     min={Math.max(1, selectedWedding.invitedCount ?? 0)}
+                                    disabled={selectedWedding.invitedCount === null || isLoadingWeddings}
                                     max={MAX_INVITEE_LIMIT}
                                     defaultValue={selectedWedding.inviteeLimit}
                                     onBlur={(event) => changeGuestCapacity(selectedWedding, "inviteeLimit", Number(event.target.value))}
@@ -812,7 +839,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                             </label>
                         </div>
                         <p className="admin-settings-note">
-                            In use: {selectedWedding.guestCount ?? 0} guest entries · {selectedWedding.invitedCount ?? 0} people
+                            In use: {selectedWedding.guestCount ?? 'Unavailable'} guest entries · {selectedWedding.invitedCount ?? 'Unavailable'} people
                         </p>
                         <div className="admin-settings-controls">
                             <section className="admin-settings-group" aria-label="Payment">

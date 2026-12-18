@@ -24,6 +24,7 @@ import {
 } from '../data/whatsappInviteMessages';
 import { normalizeEventAnimationKey } from '../data/eventAnimations';
 import { publicSupabase, supabase } from './supabaseClient';
+import { readPagedRows as readWeddingRows } from './pagedRows';
 import { normalizeGuestPhone, validateGuestPhone } from './guestPhone';
 
 export type WebsiteStatus = 'draft' | 'published' | 'suspended';
@@ -615,20 +616,6 @@ const mapWeddingBundle = (
   };
 };
 
-async function readWeddingRows<Row>(readPage: (from: number, to: number) => PromiseLike<{
-  data: Row[] | null;
-  error: { message: string } | null;
-}>) {
-  const pageSize = 500;
-  const rows: Row[] = [];
-  for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await readPage(offset, offset + pageSize - 1);
-    if (error) return { rows: [], error: error.message };
-    const page = data ?? [];
-    rows.push(...page);
-    if (page.length < pageSize) return { rows, error: '' };
-  }
-}
 
 export async function loadSupabaseWeddingBundle(
   weddingId: string,
@@ -695,11 +682,11 @@ export async function loadSupabaseWeddingBundle(
 
 
 export async function getSupabasePublicWeddingRouteStatus(slug: string) {
-  if (!supabase) {
+  if (!publicSupabase) {
     return { status: 'unknown' as PublicWeddingRouteStatus, error: '', migrationRequired: false };
   }
 
-  const { data, error } = await supabase.rpc('get_public_wedding_route_status', {
+  const { data, error } = await publicSupabase.rpc('get_public_wedding_route_status', {
     wedding_slug: slug,
   });
 
@@ -720,25 +707,26 @@ export async function getSupabasePublicWeddingRouteStatus(slug: string) {
   return { status: status as PublicWeddingRouteStatus, error: '', migrationRequired: false };
 }
 export async function loadSupabaseWeddingBySlug(slug: string, options: { includeGuests?: boolean } = {}) {
-  if (!supabase) return { wedding: null, weddingId: '', error: 'Supabase is not configured.' };
+  if (!publicSupabase) return { wedding: null, weddingId: '', error: 'Supabase is not configured.' };
 
-  const { data, error } = await supabase
+  const { data, error } = await publicSupabase
     .from('weddings')
     .select('id')
     .eq('slug', slug)
     .eq('status', 'published')
+    .eq('payment_status', 'paid')
     .maybeSingle();
 
   if (error) return { wedding: null, weddingId: '', error: error.message };
   if (!data) return { wedding: null, weddingId: '', error: 'This wedding website is not published or the link is invalid.' };
 
-  return loadSupabaseWeddingBundle(data.id as string, options);
+  return loadSupabaseWeddingBundle(data.id as string, { ...options, client: publicSupabase });
 }
 
 export async function loadSupabasePersonalizedInvite(slug: string, inviteCode: string) {
-  if (!supabase) return { wedding: null, weddingId: '', guest: undefined, visibleEvents: undefined, error: 'Supabase is not configured.' };
+  if (!publicSupabase) return { wedding: null, weddingId: '', guest: undefined, visibleEvents: undefined, error: 'Supabase is not configured.' };
 
-  const { data, error } = await supabase.rpc('get_public_invite_by_code', {
+  const { data, error } = await publicSupabase.rpc('get_public_invite_by_code', {
     wedding_slug: slug,
     invite_code: inviteCode,
   });
@@ -1012,9 +1000,12 @@ export async function submitSupabaseOpenInvitationRsvp(input: OpenInvitationRsvp
     guest_id?: string;
     submission_action?: 'created' | 'updated';
   };
+  if (!payload.guest_id || (payload.submission_action !== 'updated' && !payload.invite_code)) {
+    return { inviteCode: '', guestId: '', action: 'created' as const, error: 'Could not confirm that your RSVP was saved. Please try again.', detail: '' };
+  }
   return {
     inviteCode: payload.invite_code ?? '',
-    guestId: payload.guest_id ?? '',
+    guestId: payload.guest_id,
     action: payload.submission_action === 'updated' ? 'updated' as const : 'created' as const,
     error: '',
     detail: '',
@@ -1022,9 +1013,9 @@ export async function submitSupabaseOpenInvitationRsvp(input: OpenInvitationRsvp
 }
 
 export async function loadSupabasePersonalizedRsvpResponses(weddingSlug: string, inviteCode: string) {
-  if (!supabase) return { responses: [], error: 'Supabase is not configured.' };
+  if (!publicSupabase) return { responses: [], error: 'Supabase is not configured.' };
 
-  const { data, error } = await supabase.rpc('get_public_invite_by_code', {
+  const { data, error } = await publicSupabase.rpc('get_public_invite_by_code', {
     wedding_slug: weddingSlug,
     invite_code: inviteCode,
   });
@@ -1039,6 +1030,7 @@ export async function loadSupabasePersonalizedRsvpResponses(weddingSlug: string,
     eventId: response.event_id,
     status: response.status,
     mealPreference: payload.guest.meal_preference ?? '',
+    attendingCount: response.attending_count ?? undefined,
     updatedAt: response.updated_at ?? '',
   }));
 
@@ -1902,21 +1894,28 @@ export async function saveSupabaseRsvpSubmission({
   mealPreference: MealPreference;
   events?: WeddingEvent[];
 }) {
-  if (!supabase) return { error: 'Supabase is not configured.' };
+  if (!publicSupabase) return { error: 'Supabase is not configured.' };
 
   const activeResponses = responses
     .filter((response): response is { eventId: string; status: Exclude<RsvpStatus, ''>; attendingCount?: number } => Boolean(response.status));
-  const { error } = await supabase.rpc('submit_guest_rsvp', {
+  if (!activeResponses.length) return { error: 'Please answer at least one event before submitting.' };
+  const { data, error } = await publicSupabase.rpc('submit_guest_rsvp', {
     wedding_slug: weddingSlug,
     invite_code: guest.inviteCode,
-    responses: activeResponses.map((response) => ({
-      event_id: response.eventId,
-      status: response.status,
-      attending_count: response.attendingCount ?? 0,
-    })),
+    responses: activeResponses.map((response) => {
+      const maxCount = normalizeInvitedCount(guest.invitedEventCounts?.[response.eventId] ?? guest.invitedCount);
+      return {
+        event_id: response.eventId,
+        status: response.status,
+        attending_count: response.status === 'yes'
+          ? Math.max(1, Math.min(response.attendingCount || maxCount, maxCount))
+          : 0,
+      };
+    }),
     meal_preference: mealPreference || '',
   });
   if (error) return { error: error.message };
+  if (data?.success !== true) return { error: 'Could not confirm that your RSVP was saved. Please try again.' };
 
   const updatedAt = new Date().toISOString();
   const storedResponses: StoredRsvpResponse[] = responses.map((response) => ({

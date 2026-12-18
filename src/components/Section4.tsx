@@ -80,6 +80,10 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
     });
     const [submitted, setSubmitted] = useState(false);
     const [submitError, setSubmitError] = useState('');
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>(weddingId && guest ? 'loading' : 'ready');
+    const [loadAttempt, setLoadAttempt] = useState(0);
+    const submissionInFlight = useRef(false);
     const successMessageRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -87,21 +91,32 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
 
         const loadResponses = async () => {
             if (!weddingId || !guest) return;
-            const result = await loadSupabasePersonalizedRsvpResponses(weddingSlug, guest.inviteCode);
-            if (!mounted || result.error) return;
+            try {
+                const result = await loadSupabasePersonalizedRsvpResponses(weddingSlug, guest.inviteCode);
+                if (!mounted) return;
+                if (result.error) {
+                    setLoadState('error');
+                    return;
+                }
 
-            setResponses(events.map((event) => {
-                const stored = result.responses.find((response) => response.eventId === event.id);
-                return {
-                    guestId: guest.id,
-                    eventId: event.id,
-                    status: stored?.status ?? '',
-                    mealPreference: guest.mealPreference ?? stored?.mealPreference ?? '',
-                    attendingCount: stored?.attendingCount,
-                    updatedAt: stored?.updatedAt,
-                };
-            }));
-            setMealPreference(guest.mealPreference ?? result.responses.find((response) => response.mealPreference)?.mealPreference ?? '');
+                setResponses(events.map((event) => {
+                    const stored = result.responses.find((response) => response.eventId === event.id);
+                    return {
+                        guestId: guest.id,
+                        eventId: event.id,
+                        status: stored?.status ?? '',
+                        mealPreference: guest.mealPreference ?? stored?.mealPreference ?? '',
+                        attendingCount: stored?.status === 'yes'
+                            ? Math.max(1, Math.min(stored.attendingCount || getEventInvitedCountValue(event, guest), getEventInvitedCountValue(event, guest)))
+                            : stored?.attendingCount,
+                        updatedAt: stored?.updatedAt,
+                    };
+                }));
+                setMealPreference(guest.mealPreference ?? result.responses.find((response) => response.mealPreference)?.mealPreference ?? '');
+                setLoadState('ready');
+            } catch {
+                if (mounted) setLoadState('error');
+            }
         };
 
         void loadResponses();
@@ -109,7 +124,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
         return () => {
             mounted = false;
         };
-    }, [events, guest, weddingId, weddingSlug]);
+    }, [events, guest, weddingId, weddingSlug, loadAttempt]);
 
     useEffect(() => {
         if (!submitted) return;
@@ -180,59 +195,66 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
     };
 
     const handleSubmit = async () => {
-        const updatedAt = new Date().toISOString();
-        const mealValue = hasPositiveResponse && rsvp.mealPreferenceEnabled ? mealPreference : '';
+        if (submissionInFlight.current || loadState !== 'ready') return;
+        if (!answeredCount) {
+            setSubmitError('Please answer at least one event before submitting.');
+            return;
+        }
+        submissionInFlight.current = true;
+        setIsSubmitting(true);
+        setSubmitError('');
+        try {
+            const updatedAt = new Date().toISOString();
+            const mealValue = hasPositiveResponse && rsvp.mealPreferenceEnabled ? mealPreference : '';
 
-        if (weddingId) {
-            const result = await saveSupabaseRsvpSubmission({
-                weddingId,
-                weddingSlug,
-                guest,
-                responses: responses.map((response) => ({ eventId: response.eventId, status: response.status, attendingCount: response.attendingCount })),
-                mealPreference: mealValue,
-                events,
-            });
+            if (weddingId) {
+                const result = await saveSupabaseRsvpSubmission({
+                    weddingId,
+                    weddingSlug,
+                    guest,
+                    responses: responses.map((response) => ({ eventId: response.eventId, status: response.status, attendingCount: response.attendingCount })),
+                    mealPreference: mealValue,
+                    events,
+                });
 
-            if (result.error) {
-                console.warn('Could not submit RSVP', result.error);
-                setSubmitError(result.error);
-                return;
+                if (result.error) {
+                    console.warn('Could not submit RSVP', result.error);
+                    setSubmitError('We could not save your RSVP. Your answers are still here. Please try again.');
+                    return;
+                }
+            } else {
+                const storedResponses = loadStoredRsvpResponses();
+                const submittedResponses: StoredRsvpResponse[] = responses.map((response) => ({
+                    ...response,
+                    weddingSlug,
+                    inviteCode: guest.inviteCode,
+                    mealPreference: mealValue,
+                    updatedAt,
+                }));
+                const submittedEventIds = new Set(submittedResponses.map((response) => response.eventId));
+                const remainingResponses = storedResponses.filter((response) => !(
+                    response.weddingSlug === weddingSlug &&
+                    response.guestId === guest.id &&
+                    submittedEventIds.has(response.eventId)
+                ));
+
+                window.localStorage.setItem(
+                    mockRsvpResponsesStorageKey,
+                    JSON.stringify([...remainingResponses, ...submittedResponses])
+                );
             }
-
             setResponses((current) => current.map((response) => ({
                 ...response,
                 mealPreference: mealValue,
                 updatedAt,
             })));
             setSubmitted(true);
-            return;
+        } catch {
+            setSubmitError('We could not save your RSVP. Your answers are still here. Please try again.');
+        } finally {
+            submissionInFlight.current = false;
+            setIsSubmitting(false);
         }
-
-        const storedResponses = loadStoredRsvpResponses();
-        const submittedResponses: StoredRsvpResponse[] = responses.map((response) => ({
-            ...response,
-            weddingSlug,
-            inviteCode: guest.inviteCode,
-            mealPreference: mealValue,
-            updatedAt,
-        }));
-        const submittedEventIds = new Set(submittedResponses.map((response) => response.eventId));
-        const remainingResponses = storedResponses.filter((response) => !(
-            response.weddingSlug === weddingSlug &&
-            response.guestId === guest.id &&
-            submittedEventIds.has(response.eventId)
-        ));
-
-        window.localStorage.setItem(
-            mockRsvpResponsesStorageKey,
-            JSON.stringify([...remainingResponses, ...submittedResponses])
-        );
-        setResponses((current) => current.map((response) => ({
-            ...response,
-            mealPreference: mealValue,
-            updatedAt,
-        })));
-        setSubmitted(true);
     };
 
     return (
@@ -246,7 +268,16 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                     {rsvp.subtitle && <p>{rsvp.subtitle}</p>}
                 </div>
 
-                {!submitted && <>
+                {loadState === 'loading' && <p role="status">Loading your previous RSVP…</p>}
+                {loadState === 'error' && <div role="alert" className="rsvp-step">
+                    <p>We couldn't load your previous RSVP. Please try again before making changes.</p>
+                    <button className="rsvp-submit-btn" type="button" onClick={() => {
+                        setLoadState('loading');
+                        setLoadAttempt(attempt => attempt + 1);
+                    }}>Try again</button>
+                </div>}
+                {loadState === 'ready' && !events.length && <p>No events are currently assigned to this invitation. Please contact the couple.</p>}
+                {loadState === 'ready' && events.length > 0 && !submitted && <>
                 <div className="rsvp-event-list compact-rsvp-list">
                     {events.map((event) => {
                         const response = responses.find((item) => item.eventId === event.id);
@@ -270,6 +301,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                                             type="button"
                                             className={selectedStatus === status ? 'selected' : ''}
                                             aria-pressed={selectedStatus === status}
+                                            disabled={isSubmitting}
                                             onClick={() => updateStatus(event.id, status)}
                                         >
                                             {status === 'yes' && 'Yes'}
@@ -284,6 +316,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                                         <select
                                             aria-label={`Number of people attending ${event.eventName}`}
                                             value={attendingCount}
+                                            disabled={isSubmitting}
                                             onChange={(inputEvent) => updateAttendingCount(event.id, Number(inputEvent.target.value), maxAttendingCount)}
                                         >
                                             {Array.from({ length: maxAttendingCount + 1 }, (_, count) => <option key={count} value={count}>{count}</option>)}
@@ -305,6 +338,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                                     key={meal}
                                     type="button"
                                     className={`rsvp-pill-btn micro-interaction ${mealPreference === meal ? 'selected' : ''}`}
+                                    disabled={isSubmitting}
                                     onClick={() => setMealPreference(meal)}
                                 >
                                     {meal === 'veg' && rsvp.mealOptions.veg}
@@ -316,8 +350,8 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                     </div>
                 )}
 
-                <button className="rsvp-submit-btn micro-interaction" type="button" onClick={handleSubmit}>
-                    Submit RSVP
+                <button className="rsvp-submit-btn micro-interaction" type="button" disabled={isSubmitting} onClick={handleSubmit}>
+                    {isSubmitting ? 'Saving RSVP…' : 'Submit RSVP'}
                 </button>
                 </>}
 
@@ -331,8 +365,8 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                     </div>
                 )}
                 {submitError && (
-                    <div className="rsvp-step fade-in success-step">
-                        <p className="success-text">Could not submit RSVP. Please try again.</p>
+                    <div className="rsvp-step fade-in success-step" role="alert">
+                        <p className="success-text">{submitError}</p>
                     </div>
                 )}
             </div>

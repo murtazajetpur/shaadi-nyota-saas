@@ -28,7 +28,7 @@ import { getGuestRsvpProgress } from '../lib/dashboardGuestInvitations';
 import { mergeDashboardEvents, recoveredDashboardEventId, remapDashboardEventIds, remapGuestEventIds } from '../lib/dashboardEventRecovery';
 import { useAuth } from '../context/AuthContext';
 import { createAuthenticatedDataClient } from '../lib/supabaseClient';
-import { updateWeddingPaymentStatus } from '../lib/weddingOnboarding';
+import { updateWeddingPaymentStatus, validateWeddingSlug } from '../lib/weddingOnboarding';
 import {
     createSupabaseEvent,
     deleteSupabaseEvent,
@@ -1620,11 +1620,7 @@ export default function Dashboard({
 
     const validation = useMemo(() => {
         return {
-            slug: !weddingData.wedding.slug.trim()
-                ? 'Website address is required.'
-                : /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(weddingData.wedding.slug)
-                    ? ''
-                    : 'Use lowercase letters, numbers, and hyphens only.',
+            slug: validateWeddingSlug(weddingData.wedding.slug),
             brideName: weddingData.couple.brideName.trim() ? '' : 'Bride name is required.',
             groomName: weddingData.couple.groomName.trim() ? '' : 'Groom name is required.',
             events: weddingData.events.map((event) => ({
@@ -2110,7 +2106,7 @@ export default function Dashboard({
         requestedVersion?: number
     ): Promise<boolean> => {
         let guestId = resolveGuestAutosaveId(requestedGuestId);
-        if (pendingGuestDeletionIds.current.has(guestId)) return false;
+        if (guestCsvImportInFlightRef.current || pendingGuestDeletionIds.current.has(guestId)) return false;
         const existingSave = guestAutosaveInFlightRef.current.get(guestId);
         if (existingSave) {
             const existingResult = await existingSave;
@@ -3641,6 +3637,10 @@ export default function Dashboard({
 
     const importGuestCsvFile = async (file: File) => {
         if (!file || guestCsvImportInFlightRef.current || pendingGuestDeletionIds.current.size) return;
+        if (isSaveInFlightRef.current || guestAutosaveInFlightRef.current.size || dirtyGuestIdsRef.current.size) {
+            setGuestImportWarnings(['Save any guest edits before importing a CSV. Your selected file is still available.']);
+            return;
+        }
         const activeAnalysis = guestCsvAnalysis?.fileName === file.name ? guestCsvAnalysis : null;
         const blockingIssueCount = activeAnalysis?.issues.filter((issue) => issue.level === 'error').length ?? 0;
         if (!activeAnalysis || blockingIssueCount > 0) {
@@ -3820,19 +3820,25 @@ export default function Dashboard({
                 setGuestImportWarnings([...warnings, `${result.error}${isAdminMode ? adminRlsHint : ''}`]);
                 return;
             }
+            // The transactional import returns the complete saved list. Use it
+            // if the follow-up refresh fails, so users do not import twice.
             const refreshed = await loadSupabaseWeddingBundle(supabaseWeddingId, {
-                    includeGuests: true,
-                    client: authenticatedDataClient ?? undefined,
-                });
-            if (refreshed.wedding) {
+                includeGuests: true,
+                client: authenticatedDataClient ?? undefined,
+            }).catch(() => ({ wedding: null }));
+            const savedGuests = refreshed.wedding?.rsvp.guests ?? result.guests;
+            if (savedGuests) {
                 const currentWedding = weddingDataRef.current;
+                const preservedDirtyIds = new Set(dirtyGuestIdsRef.current);
                 const nextWedding = {
                     ...currentWedding,
-                    rsvp: { ...currentWedding.rsvp, guests: normalizeWedding(refreshed.wedding).rsvp.guests },
+                    rsvp: { ...currentWedding.rsvp, guests: mergeAuthoritativeGuests(
+                        currentWedding.rsvp.guests, savedGuests, preservedDirtyIds
+                    ) },
                 };
                 setWeddingData(nextWedding);
                 weddingDataRef.current = nextWedding;
-                resetGuestSaveTracking(nextWedding.rsvp.guests);
+                resetGuestSaveTracking(savedGuests, [...preservedDirtyIds]);
                 syncDashboardDirtyState();
                 setSaveStatus('Guest import saved');
                 setSaveError('');
@@ -3840,7 +3846,9 @@ export default function Dashboard({
             setGuestImportWarnings([]);
             setSelectedGuestCsvFile(null);
             setGuestCsvAnalysis(null);
-            setGuestCsvImportMessage(`${importedGuests.length.toLocaleString()} guest row${importedGuests.length === 1 ? '' : 's'} imported successfully.`);
+            setGuestCsvImportMessage(savedGuests
+                ? `${importedGuests.length.toLocaleString()} guest row${importedGuests.length === 1 ? '' : 's'} imported successfully.`
+                : 'Import saved. Reopen the guest list to view the latest entries.');
             return;
         }
 
@@ -3861,7 +3869,7 @@ export default function Dashboard({
         setGuestCsvImportMessage(`${importedGuests.length.toLocaleString()} guest row${importedGuests.length === 1 ? '' : 's'} imported successfully.`);
         } catch (error) {
             console.warn('Could not import CSV', error);
-            setGuestImportWarnings([error instanceof Error ? error.message : 'The CSV import could not be completed. No guest data was changed.']);
+            setGuestImportWarnings(['Could not confirm the import result. Check the current guest list before trying again.']);
         } finally {
             guestCsvImportInFlightRef.current = false;
             setIsGuestCsvImporting(false);
@@ -4119,9 +4127,14 @@ export default function Dashboard({
     };
 
     const handleLogout = async () => {
+        if (hasUnsavedChangesRef.current && !window.confirm('You have unsaved changes. Sign out and discard these edits?')) return;
+        const result = await signOut();
+        if (result.error) {
+            setSaveError('Could not sign out. Your current work is still available. Please try again.');
+            return;
+        }
         clearDashboardDraft(dashboardDraftStorageKey);
         window.localStorage.removeItem(mockDashboardDraftStorageKey);
-        await signOut();
         window.location.href = '/login';
     };
 

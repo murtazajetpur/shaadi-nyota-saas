@@ -34,6 +34,7 @@ const getInvitePreviewSettings = async (slug, inviteCode) => {
 
   const response = await fetch(`${supabaseUrl}/rest/v1/rpc/get_public_invite_by_code`, {
     method: 'POST',
+    signal: AbortSignal.timeout(5000),
     headers: {
       apikey: supabaseAnonKey,
       authorization: `Bearer ${supabaseAnonKey}`,
@@ -112,6 +113,6 @@ export default async function handler(request, response) {
   const output = injectPreviewMeta(html, { title, description, imageUrl, canonicalUrl });
 
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
-  response.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=600');
+  response.setHeader('Cache-Control', 'private, no-store');
   return response.status(200).send(output);
 }

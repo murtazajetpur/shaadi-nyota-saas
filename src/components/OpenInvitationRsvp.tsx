@@ -103,6 +103,7 @@ export default function OpenInvitationRsvp({
   const [submitError, setSubmitError] = useState('');
   const [submitErrorDetail, setSubmitErrorDetail] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submissionInFlight = useRef(false);
   const successRef = useRef<HTMLDivElement>(null);
   const shouldScrollToSuccessRef = useRef(false);
 
@@ -169,13 +170,14 @@ export default function OpenInvitationRsvp({
   };
 
   const handleSubmit = async () => {
+    if (submissionInFlight.current) return;
     const name = respondentName.trim();
     if (!name) {
       setSubmitError('Please enter your name.');
       return;
     }
 
-    if (answeredCount !== events.length) {
+    if (!events.length || answeredCount !== events.length) {
       setSubmitError('Please answer every event before submitting.');
       return;
     }
@@ -188,29 +190,38 @@ export default function OpenInvitationRsvp({
       }
     }
 
+    submissionInFlight.current = true;
     setIsSubmitting(true);
     setSubmitError('');
     setSubmitErrorDetail('');
-    const result = await submitSupabaseOpenInvitationRsvp({
-      weddingSlug,
-      inviteCode: openInvitation.inviteCode,
-      respondentName: name,
-      respondentPhone,
-      partySize: effectivePartySize,
-      responses: responses.map((response) => ({
-        eventId: response.eventId,
-        status: response.status as Exclude<RsvpStatus, ''>,
-        attendingCount: response.status === 'yes'
-          ? openInvitation.showInviteeCount
-            ? response.attendingCount || effectivePartySize
-            : 1
-          : 0,
-      })),
-      mealPreference: hasPositiveResponse && openInvitation.mealPreferenceEnabled
-        ? mealPreference
-        : '',
-    });
-    setIsSubmitting(false);
+    let result;
+    try {
+      result = await submitSupabaseOpenInvitationRsvp({
+        weddingSlug,
+        inviteCode: openInvitation.inviteCode,
+        respondentName: name,
+        respondentPhone,
+        partySize: effectivePartySize,
+        responses: responses.map((response) => ({
+          eventId: response.eventId,
+          status: response.status as Exclude<RsvpStatus, ''>,
+          attendingCount: response.status === 'yes'
+            ? openInvitation.showInviteeCount
+              ? response.attendingCount || effectivePartySize
+              : 1
+            : 0,
+        })),
+        mealPreference: hasPositiveResponse && openInvitation.mealPreferenceEnabled
+          ? mealPreference
+          : '',
+      });
+    } catch {
+      setSubmitError('We could not save your RSVP. Your answers are still here. Please try again.');
+      return;
+    } finally {
+      setIsSubmitting(false);
+      submissionInFlight.current = false;
+    }
 
     if (result.error) {
       setSubmitError(result.error);
@@ -293,6 +304,7 @@ export default function OpenInvitationRsvp({
                 <span>Your name</span>
                 <input
                   autoComplete="name"
+                  disabled={isSubmitting}
                   maxLength={120}
                   value={respondentName}
                   onChange={(event) => {
@@ -307,6 +319,7 @@ export default function OpenInvitationRsvp({
                 <span>Mobile number{hasPositiveResponse ? '' : ' (optional)'}</span>
                 <input
                   autoComplete="tel"
+                  disabled={isSubmitting}
                   inputMode="tel"
                   required={hasPositiveResponse}
                   aria-required={hasPositiveResponse}
@@ -325,7 +338,7 @@ export default function OpenInvitationRsvp({
               {openInvitation.showInviteeCount && (
                 <label>
                   <span>Number of people in your family</span>
-                  <select value={partySize} onChange={(event) => updatePartySize(Number(event.target.value))}>
+                  <select value={partySize} disabled={isSubmitting} onChange={(event) => updatePartySize(Number(event.target.value))}>
                     {Array.from({ length: openInvitation.maxPartySize }, (_, index) => index + 1)
                       .map((count) => <option key={count} value={count}>{count}</option>)}
                   </select>
@@ -352,6 +365,7 @@ export default function OpenInvitationRsvp({
                           key={status}
                           type="button"
                           className={selectedStatus === status ? 'selected' : ''}
+                          disabled={isSubmitting}
                           onClick={() => updateStatus(event.id, status)}
                         >
                           {status === 'yes' ? 'Yes' : status === 'no' ? 'No' : 'Maybe'}
@@ -363,6 +377,7 @@ export default function OpenInvitationRsvp({
                         <span>How many people will attend?</span>
                         <select
                           value={attendingCount || partySize}
+                          disabled={isSubmitting}
                           onChange={(event) => updateAttendingCount(
                             response?.eventId ?? '',
                             Number(event.target.value),
@@ -389,6 +404,7 @@ export default function OpenInvitationRsvp({
                       key={meal}
                       type="button"
                       className={`rsvp-pill-btn micro-interaction ${mealPreference === meal ? 'selected' : ''}`}
+                      disabled={isSubmitting}
                       onClick={() => setMealPreference(meal)}
                     >
                       {rsvp.mealOptions[meal]}

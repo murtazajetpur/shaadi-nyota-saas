@@ -157,30 +157,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!supabase) return { error: 'Supabase is not configured for this environment.' };
 
     const redirectTo = `${window.location.origin}/reset-password`;
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
-    return { error: error?.message ?? null };
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+      return { error: error?.message ?? null };
+    } catch (error) {
+      return { error: getFriendlyError(error) };
+    }
   };
 
   const updatePassword = async (password: string): Promise<AuthResult> => {
     if (!supabase) return { error: 'Supabase is not configured for this environment.' };
 
-    const { error } = await supabase.auth.updateUser({ password });
-    if (error) return { error: error.message };
-
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) return { error: error.message };
+    } catch (error) {
+      return { error: getFriendlyError(error) };
+    }
     setIsPasswordRecovery(false);
-    const { error: signOutError } = await supabase.auth.signOut();
-    return { error: signOutError?.message ?? null };
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) console.warn('Password updated; could not sign out.');
+    } catch {
+      console.warn('Password updated; could not sign out.');
+    }
+    return { error: null };
   };
   const signOut = async (): Promise<AuthResult> => {
     if (!supabase) return { error: null };
-    const { error } = await supabase.auth.signOut();
-    if (!error) {
-      setSession(null);
-      profileRequest.current?.abort();
-      setProfileResult(null);
-      setIsPasswordRecovery(false);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (!error) {
+        setSession(null);
+        profileRequest.current?.abort();
+        setProfileResult(null);
+        setIsPasswordRecovery(false);
+      }
+      return { error: error?.message ?? null };
+    } catch (error) {
+      return { error: getFriendlyError(error) };
     }
-    return { error: error?.message ?? null };
   };
 
   const value = useMemo<AuthContextValue>(() => ({

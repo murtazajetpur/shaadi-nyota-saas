@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import './CreateWeddingPage.css';
 import { readSetupPlan, rememberSetupPlan } from '../lib/setupPlan';
 import { useAuth } from '../context/AuthContext';
@@ -12,6 +12,7 @@ import {
   createWeddingShell,
   defaultThemeKey,
   getOwnedWeddingForUser,
+  validateWeddingSlug,
 } from '../lib/weddingOnboarding';
 
 export default function CreateWeddingPage() {
@@ -20,19 +21,25 @@ export default function CreateWeddingPage() {
   const initialPackageType: PackageType = (searchParams.get('plan') ?? readSetupPlan()) === 'rsvp' ? 'rsvp' : 'basic';
   const [brideName, setBrideName] = useState('');
   const [groomName, setGroomName] = useState('');
-  const [displayName, setDisplayName] = useState('');
-  const [slug, setSlug] = useState('');
+  const [customDisplayName, setDisplayName] = useState('');
+  const [customSlug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
   const [displayNameEdited, setDisplayNameEdited] = useState(false);
   const [packageType, setPackageType] = useState<PackageType>(initialPackageType);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isCheckingWedding, setIsCheckingWedding] = useState(true);
+  const [isCheckingWedding, setIsCheckingWedding] = useState(isConfigured);
+  const [accountChecked, setAccountChecked] = useState(false);
+  const [accountCheckAttempt, setAccountCheckAttempt] = useState(0);
   const [error, setError] = useState('');
+  const submitInFlight = useRef(false);
+  const userId = user?.id;
 
   const suggestedDisplayName = useMemo(() => {
     if (!brideName.trim() && !groomName.trim()) return '';
     return [brideName.trim(), groomName.trim()].filter(Boolean).join(' & ');
   }, [brideName, groomName]);
+  const displayName = displayNameEdited ? customDisplayName : suggestedDisplayName;
+  const slug = slugEdited ? customSlug : createSlugFromNames(brideName, groomName);
 
   useEffect(() => {
     document.title = 'Create Wedding | Shaadi Nyota';
@@ -45,37 +52,43 @@ export default function CreateWeddingPage() {
   }, []);
 
   useEffect(() => {
-    if (!isConfigured || loading) {
-      setIsCheckingWedding(false);
-      return;
-    }
-
-    if (!user) {
+    if (!isConfigured || loading) return;
+    if (!userId) {
       window.location.href = '/signup?plan=' + initialPackageType;
       return;
     }
 
-    getOwnedWeddingForUser(user.id).then(({ wedding }) => {
-      if (wedding) {
-        rememberSetupPlan(null);
-      window.location.href = '/dashboard';
-        return;
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 15000);
+    void (async () => {
+      try {
+        const { wedding, error: lookupError } = await getOwnedWeddingForUser(userId, { signal: controller.signal });
+        if (!active) return;
+        if (lookupError) throw new Error(lookupError);
+        if (wedding) {
+          rememberSetupPlan(null);
+          window.location.href = '/dashboard';
+          return;
+        }
+        setError('');
+        setAccountChecked(true);
+      } catch {
+        if (active) {
+          setError('Could not check your wedding account. Please try again.');
+          setAccountChecked(false);
+        }
+      } finally {
+        window.clearTimeout(timer);
+        if (active) setIsCheckingWedding(false);
       }
-      setIsCheckingWedding(false);
-    });
-  }, [initialPackageType, isConfigured, loading, user?.id]);
-
-  useEffect(() => {
-    if (!displayNameEdited) {
-      setDisplayName(suggestedDisplayName);
-    }
-  }, [displayNameEdited, suggestedDisplayName]);
-
-  useEffect(() => {
-    if (!slugEdited) {
-      setSlug(createSlugFromNames(brideName, groomName));
-    }
-  }, [brideName, groomName, slugEdited]);
+    })();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [initialPackageType, isConfigured, loading, userId, accountCheckAttempt]);
 
   const handleSlugChange = (value: string) => {
     setSlugEdited(true);
@@ -84,6 +97,7 @@ export default function CreateWeddingPage() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitInFlight.current || !accountChecked) return;
     setError('');
 
     if (!isConfigured) {
@@ -102,8 +116,9 @@ export default function CreateWeddingPage() {
       setError('Groom name is required.');
       return;
     }
-    if (!slug.trim()) {
-      setError('Website address is required.');
+    const slugError = validateWeddingSlug(slug.trim());
+    if (slugError) {
+      setError(slugError);
       return;
     }
     if (!packageType) {
@@ -111,26 +126,32 @@ export default function CreateWeddingPage() {
       return;
     }
 
+    submitInFlight.current = true;
     setIsSubmitting(true);
-    const result = await createWeddingShell({
-      ownerId: user.id,
-      brideName: brideName.trim(),
-      groomName: groomName.trim(),
-      displayName: displayName.trim() || suggestedDisplayName,
-      slug: slug.trim(),
-      packageType,
-      themeKey: defaultThemeKey,
-      pageTitle: `${displayName.trim() || suggestedDisplayName} | Shaadi Nyota`,
-    });
-    setIsSubmitting(false);
+    try {
+      const result = await createWeddingShell({
+        ownerId: user.id,
+        brideName: brideName.trim(),
+        groomName: groomName.trim(),
+        displayName: displayName.trim() || suggestedDisplayName,
+        slug: slug.trim(),
+        packageType,
+        themeKey: defaultThemeKey,
+        pageTitle: `${displayName.trim() || suggestedDisplayName} | Shaadi Nyota`,
+      });
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
 
-    if (result.error) {
-      setError(result.error);
-      return;
-    }
-
-    rememberSetupPlan(null);
+      rememberSetupPlan(null);
       window.location.href = '/dashboard';
+    } catch {
+      setError('Could not create your wedding. Your details are still here. Please try again.');
+    } finally {
+      submitInFlight.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   if (loading || isCheckingWedding) {
@@ -230,7 +251,11 @@ export default function CreateWeddingPage() {
 
           {error && <div className="create-wedding-message error">{error}</div>}
 
-          <button type="submit" disabled={isSubmitting || !isConfigured}>
+          {!accountChecked && isConfigured && <button type="button" onClick={() => {
+            setIsCheckingWedding(true);
+            setAccountCheckAttempt(attempt => attempt + 1);
+          }}>Retry account check</button>}
+          <button type="submit" disabled={isSubmitting || !isConfigured || !accountChecked}>
             {isSubmitting ? 'Creating...' : 'Create Wedding'}
           </button>
         </form>

@@ -543,53 +543,53 @@ function PublicInviteRoute({
       setIsLoadingInvite(true);
       setSupabaseError('');
 
-      const availability = await getSupabasePublicWeddingRouteStatus(slug);
-      if (!mounted) return;
+      try {
+        const availability = await getSupabasePublicWeddingRouteStatus(slug);
+        if (!mounted) return;
 
-      if (availability.error) {
-        console.error('Public wedding route status check failed:', availability.error);
-      }
+        if (availability.error) {
+          console.error('Public wedding route status check failed:', availability.error);
+        }
 
-      setRouteStatus(availability.status);
-      if (availability.status === 'not_found' || availability.status === 'not_live') {
+        setRouteStatus(availability.status);
+        if (availability.status === 'not_found' || availability.status === 'not_live') {
+          setSupabaseData(null);
+          return;
+        }
+
+        const result = openInviteCode
+          ? await loadSupabaseOpenInvitation(slug, openInviteCode)
+          : isPersonalizedInvite && inviteCode
+            ? await loadSupabasePersonalizedInvite(slug, inviteCode)
+            : await loadSupabaseWeddingBySlug(slug, { includeGuests: false });
+
+        if (!mounted) return;
+        if (result.error) console.error('Public invite load failed:', result.error);
+        setSupabaseError(result.error || (!result.wedding ? availability.error : ''));
+
+        if (result.wedding) {
+          const personalizedResult = result as {
+            guest?: WeddingGuest;
+            visibleEvents?: WeddingEvent[];
+            openInvitation?: PublicOpenInvitation;
+          };
+          setSupabaseData({
+            data: result.wedding,
+            weddingId: result.weddingId,
+            guest: personalizedResult.guest,
+            visibleEvents: personalizedResult.visibleEvents,
+            openInvitation: personalizedResult.openInvitation,
+          });
+        } else {
+          setSupabaseData(null);
+        }
+      } catch {
+        if (!mounted) return;
         setSupabaseData(null);
-        setIsLoadingInvite(false);
-        return;
+        setSupabaseError('Could not load invitation. Please try again.');
+      } finally {
+        if (mounted) setIsLoadingInvite(false);
       }
-
-      const result = openInviteCode
-        ? await loadSupabaseOpenInvitation(slug, openInviteCode)
-        : isPersonalizedInvite && inviteCode
-          ? await loadSupabasePersonalizedInvite(slug, inviteCode)
-          : await loadSupabaseWeddingBySlug(slug, { includeGuests: false });
-
-      if (!mounted) return;
-
-      if (result.error) {
-        console.error('Public invite load failed:', result.error);
-        setSupabaseError(result.error);
-      } else {
-        setSupabaseError('');
-      }
-
-      if (result.wedding) {
-        const personalizedResult = result as {
-          guest?: WeddingGuest;
-          visibleEvents?: WeddingEvent[];
-          openInvitation?: PublicOpenInvitation;
-        };
-        setSupabaseData({
-          data: result.wedding,
-          weddingId: result.weddingId,
-          guest: personalizedResult.guest,
-          visibleEvents: personalizedResult.visibleEvents,
-          openInvitation: personalizedResult.openInvitation,
-        });
-      } else {
-        setSupabaseData(null);
-      }
-
-      setIsLoadingInvite(false);
     };
 
     void loadInvite();
@@ -660,7 +660,7 @@ function PublicInviteRoute({
     );
   }
 
-  if (supabaseError && !fallbackData && !openInviteCode) {
+  if (supabaseError && !data && !openInviteCode) {
     return (
       <NotFound
         statusType="unavailable"
