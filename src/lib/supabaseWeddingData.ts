@@ -1109,14 +1109,20 @@ const eventToRow = (
   sort_order: sortOrder,
 });
 
-export async function createSupabaseEvent(weddingId: string, event: WeddingEvent, sortOrder: number) {
-  if (!supabase) return { event: null, error: 'Supabase is not configured.' };
-  const supabaseClient = supabase;
+export async function createSupabaseEvent(
+  weddingId: string,
+  event: WeddingEvent,
+  sortOrder: number,
+  options: { client?: SupabaseClient; recoveryId?: string } = {},
+) {
+  const supabaseClient = options.client ?? supabase;
+  if (!supabaseClient) return { event: null, error: 'Supabase is not configured.' };
+  const eventToInsert = options.recoveryId ? { ...event, id: options.recoveryId } : event;
   const insertEvent = (includeAnimationKey = true, includeTextPosition = true, useLegacyTextPosition = false, includeShowCalendar = true, includeShowInvitedCount = true) => supabaseClient
     .from('events')
     .insert({
-      ...eventToRow(weddingId, event, sortOrder, includeAnimationKey, undefined, includeTextPosition, useLegacyTextPosition, includeShowCalendar, includeShowInvitedCount),
-      id: undefined,
+      ...eventToRow(weddingId, eventToInsert, sortOrder, includeAnimationKey, undefined, includeTextPosition, useLegacyTextPosition, includeShowCalendar, includeShowInvitedCount),
+      id: options.recoveryId,
     })
     .select('*')
     .single();
@@ -1146,6 +1152,14 @@ export async function createSupabaseEvent(weddingId: string, event: WeddingEvent
     const retry = await insertEvent(includeAnimationKey, includeTextPosition, true, includeShowCalendar, includeShowInvitedCount);
     data = retry.data;
     error = retry.error ? firstError : null;
+  }
+
+  if (error && options.recoveryId) {
+    // A concurrent recovery or a lost insert response can leave the row saved.
+    // Only accept an existing row that belongs to this wedding.
+    const existing = await supabaseClient.from('events').select('*')
+      .eq('wedding_id', weddingId).eq('id', options.recoveryId).maybeSingle();
+    if (!existing.error && existing.data) return { event: mapEventRow(existing.data as SupabaseEventRow), error: '' };
   }
 
   return error
@@ -1457,6 +1471,9 @@ const transactionalSaveError = (message?: string | null) => {
   }
   if (normalized.includes('duplicate') || normalized.includes('unique') || normalized.includes('already exists') || normalized.includes('already used')) {
     return 'A duplicate event key or guest invite code was found. Please make each value unique and try again.';
+  }
+  if (normalized.includes('event ids do not belong')) {
+    return 'An event changed or is missing from the saved wedding. Your edits are still on screen. Save changes again to recover them.';
   }
   if (normalized.includes('does not belong') || normalized.includes('do not match') || normalized.includes('access denied')) {
     return 'Some saved selections no longer belong to this wedding. Refresh the page and try again.';

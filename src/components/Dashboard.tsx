@@ -25,6 +25,7 @@ import './Dashboard.css';
 import DashboardGuestInvitationActions from './DashboardGuestInvitationActions';
 import { isDashboardWhatsAppSent, useDashboardWhatsApp } from '../lib/dashboardWhatsApp';
 import { getGuestRsvpProgress } from '../lib/dashboardGuestInvitations';
+import { mergeDashboardEvents, recoveredDashboardEventId, remapDashboardEventIds, remapGuestEventIds } from '../lib/dashboardEventRecovery';
 import { useAuth } from '../context/AuthContext';
 import { createAuthenticatedDataClient } from '../lib/supabaseClient';
 import { updateWeddingPaymentStatus } from '../lib/weddingOnboarding';
@@ -649,7 +650,7 @@ const normalizeWedding = (wedding: SampleWeddingData): SampleWeddingData => {
         ...wedding.couple,
     };
     const defaultEventMedia = defaults.events[0];
-    const normalizedEvents: WeddingEvent[] = wedding.events?.length
+    const normalizedEvents: WeddingEvent[] = Array.isArray(wedding.events)
         ? wedding.events.map((event, index) => {
             const fallbackEvent = defaults.events[index] ?? defaultEventMedia;
             const eventTextStyle: WeddingEvent['eventTextStyle'] = event.eventTextStyle === 'light' || event.eventTextStyle === 'dark' ? event.eventTextStyle : 'auto';
@@ -804,7 +805,6 @@ type DashboardDraftSnapshot = {
     dirtyGuestIds?: string[];
 };
 
-const dashboardDraftMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
 
 const readDashboardDraft = (storageKey: string) => {
     try {
@@ -812,17 +812,17 @@ const readDashboardDraft = (storageKey: string) => {
         if (!storedDraft) return null;
         const parsed = JSON.parse(storedDraft) as DashboardDraftSnapshot | SampleWeddingData;
         if ('wedding' in parsed && 'savedAt' in parsed) {
-            const savedAt = new Date(parsed.savedAt).getTime();
-            if (!Number.isFinite(savedAt) || Date.now() - savedAt > dashboardDraftMaxAgeMs) {
-                window.localStorage.removeItem(storageKey);
-                return null;
+            let savedWebsite = parsed.savedWebsite || undefined;
+            try {
+                if (savedWebsite && !Array.isArray(JSON.parse(savedWebsite)?.events)) savedWebsite = undefined;
+            } catch {
+                savedWebsite = undefined;
             }
-            if (parsed.savedWebsite) JSON.parse(parsed.savedWebsite);
-            return { ...parsed, wedding: normalizeWedding(parsed.wedding) };
+            return { ...parsed, savedWebsite, wedding: normalizeWedding(parsed.wedding) };
         }
         return { wedding: normalizeWedding(parsed as SampleWeddingData) };
     } catch {
-        window.localStorage.removeItem(storageKey);
+        // Leave an unreadable draft in browser storage for recovery.
         return null;
     }
 };
@@ -899,7 +899,14 @@ const rebaseWeddingDraftOnAuthoritativeState = (
         music: useDraftSection.has('music') ? draftCopy.music : sourceCopy.music,
         whatsapp: useDraftSection.has('whatsapp') ? draftCopy.whatsapp : sourceCopy.whatsapp,
         couple: useDraftSection.has('couple') ? draftCopy.couple : sourceCopy.couple,
-        events: useDraftSection.has('events') ? draftCopy.events : sourceCopy.events,
+        events: mergeDashboardEvents(
+            draftCopy.events,
+            sourceCopy.events,
+            savedSnapshot.events,
+            new Set(draftCopy.rsvp.guests
+                .filter(guest => preserveDraftGuestIds.has(guest.id))
+                .flatMap(guest => guest.invitedEventIds)),
+        ),
         rsvp: {
             ...rebasedRsvp,
             guests: mergeAuthoritativeGuests(
@@ -936,6 +943,7 @@ const restoreDashboardDraft = (
 
     return {
         ...draft,
+        events: mergeDashboardEvents(draft.events, source.events),
         wedding: {
             ...draft.wedding,
             packageType: source.wedding.packageType,
@@ -1009,11 +1017,21 @@ const writeDashboardDraft = (storageKey: string, wedding: SampleWeddingData, sav
         savedWebsite,
         dirtyGuestIds: [...dirtyGuestIds],
     };
-    window.localStorage.setItem(storageKey, JSON.stringify(draft));
+    try {
+        window.localStorage.setItem(storageKey, JSON.stringify(draft));
+    } catch {
+        // Browser storage can be unavailable or full. Keep the on-screen draft
+        // usable so the organizer can still save it directly to Supabase.
+        console.warn('Could not back up the wedding draft in browser storage.');
+    }
 };
 
 const clearDashboardDraft = (storageKey: string) => {
-    window.localStorage.removeItem(storageKey);
+    try {
+        window.localStorage.removeItem(storageKey);
+    } catch {
+        // Browser storage may be unavailable.
+    }
 };
 
 const loadStoredRsvpResponses = () => {
@@ -1441,15 +1459,30 @@ export default function Dashboard({
     }, [dashboardScrollStorageKey]);
 
     useEffect(() => {
+        const backUpDraft = () => {
+            if (!supabaseWeddingId || !hasUnsavedChangesRef.current) return;
+            writeDashboardDraft(dashboardDraftStorageKey, weddingDataRef.current,
+                savedWeddingContentSignatureRef.current, dirtyGuestIdsRef.current);
+        };
         const warnBeforeUnload = (event: BeforeUnloadEvent) => {
             if (!hasUnsavedChangesRef.current) return;
+            backUpDraft();
             event.preventDefault();
             event.returnValue = '';
         };
+        const persistWhenHidden = () => {
+            if (document.visibilityState === 'hidden') backUpDraft();
+        };
 
         window.addEventListener('beforeunload', warnBeforeUnload);
-        return () => window.removeEventListener('beforeunload', warnBeforeUnload);
-    }, []);
+        window.addEventListener('pagehide', backUpDraft);
+        document.addEventListener('visibilitychange', persistWhenHidden);
+        return () => {
+            window.removeEventListener('beforeunload', warnBeforeUnload);
+            window.removeEventListener('pagehide', backUpDraft);
+            document.removeEventListener('visibilitychange', persistWhenHidden);
+        };
+    }, [dashboardDraftStorageKey, supabaseWeddingId]);
 
     useEffect(() => {
         let cancelled = false;
@@ -2297,7 +2330,13 @@ export default function Dashboard({
         setSaveStatus('Saving...');
 
         try {
-            const guestSaveFailures = await saveDirtyGuests();
+            if (supabaseWeddingId && hasUnsavedChangesRef.current) {
+                // Save the entire draft before making any network requests.
+                writeDashboardDraft(dashboardDraftStorageKey, weddingDataRef.current,
+                    savedWeddingContentSignatureRef.current, dirtyGuestIdsRef.current);
+            }
+            let guestSaveFailures = await saveDirtyGuests();
+            let recoveredEventCount = 0;
             let dashboardAtSubmission = weddingDataRef.current;
             if (getWeddingContentDraftSignature(dashboardAtSubmission) === savedWeddingContentSignatureRef.current
                 && pendingWeddingMediaDeletions.length === 0) {
@@ -2314,24 +2353,79 @@ export default function Dashboard({
                     return false;
                 }
 
+                const refreshLatestWedding = () => loadSupabaseWeddingBundle(supabaseWeddingId, {
+                    includeGuests: true,
+                    client: authenticatedDataClient ?? undefined,
+                });
                 const refreshWeddingForSave = async () => {
-                    const refreshed = await loadSupabaseWeddingBundle(supabaseWeddingId, {
-                        includeGuests: true,
-                        client: authenticatedDataClient ?? undefined,
-                    });
-                    if (refreshed.error || !refreshed.wedding) {
+                    let refreshed = await refreshLatestWedding();
+                    const checkRefresh = () => {
+                        if (!refreshed.error && refreshed.wedding) return true;
                         setSaveStatus('');
                         setSaveError('Could not refresh the latest wedding data. Your changes are still on screen; retry.');
                         setSaveErrorDetail(refreshed.error);
-                        return null;
-                    }
-                    const draft = weddingDataRef.current;
-                    return { draft, wedding: rebaseWeddingDraftOnAuthoritativeState(
-                        draft,
-                        refreshed.wedding,
+                        return false;
+                    };
+                    if (!checkRefresh() || !refreshed.wedding) return null;
+                    const getRebasedWedding = () => rebaseWeddingDraftOnAuthoritativeState(
+                        weddingDataRef.current,
+                        refreshed.wedding!,
                         savedWeddingContentSignatureRef.current,
                         dirtyGuestIdsRef.current
-                    ) };
+                    );
+                    const rebased = getRebasedWedding();
+                    const savedEventIds = new Set(refreshed.wedding.events.map(event => event.id));
+                    const missingEvents = rebased.events.filter(event => !savedEventIds.has(event.id));
+                    if (missingEvents.length) {
+                        const aliases = new Map<string, string>();
+                        for (const event of missingEvents) {
+                            const recoveryId = await recoveredDashboardEventId(supabaseWeddingId, event.id);
+                            const result = savedEventIds.has(recoveryId)
+                                ? { error: '', event: refreshed.wedding.events.find(item => item.id === recoveryId) }
+                                : await createSupabaseEvent(supabaseWeddingId, event, rebased.events.indexOf(event), {
+                                    client: authenticatedDataClient ?? undefined,
+                                    recoveryId,
+                                });
+                            if (result.error || !result.event) {
+                                setSaveStatus('');
+                                setSaveError('An event could not be recovered. All unsaved edits are still available. Save changes again to retry.');
+                                setSaveErrorDetail(result.error);
+                                return null;
+                            }
+                            aliases.set(event.id, result.event.id);
+                        }
+
+                        // Update the current draft only after every recovery is confirmed.
+                        // Retry IDs are stable, so a partial recovery cannot duplicate events.
+                        const current = weddingDataRef.current;
+                        const currentGuests = current.rsvp.guests.map(guest =>
+                            dirtyGuestIdsRef.current.has(guest.id) ? remapGuestEventIds(guest, aliases) : guest
+                        );
+                        const remapped = {
+                            ...current,
+                            events: remapDashboardEventIds(current.events, aliases),
+                            rsvp: { ...current.rsvp, guests: currentGuests },
+                        };
+                        const baseline = JSON.parse(savedWeddingContentSignatureRef.current) as SampleWeddingData;
+                        savedWeddingContentSignatureRef.current = getWeddingContentDraftSignature({
+                            ...baseline,
+                            events: remapDashboardEventIds(baseline.events, aliases),
+                        });
+                        weddingDataRef.current = remapped;
+                        setWeddingData(remapped);
+                        currentGuests.forEach((guest, index) => {
+                            if (guest !== current.rsvp.guests[index]) markGuestDirty(guest.id);
+                        });
+                        recoveredEventCount += aliases.size;
+                        syncDashboardDirtyState();
+                        writeDashboardDraft(dashboardDraftStorageKey, remapped,
+                            savedWeddingContentSignatureRef.current, dirtyGuestIdsRef.current);
+                        if (dirtyGuestIdsRef.current.size) guestSaveFailures = await saveDirtyGuests();
+
+                        refreshed = await refreshLatestWedding();
+                        if (!checkRefresh() || !refreshed.wedding) return null;
+                    }
+                    return { draft: weddingDataRef.current, wedding: getRebasedWedding() };
                 };
 
                 const refreshedWedding = await refreshWeddingForSave();
@@ -2349,7 +2443,8 @@ export default function Dashboard({
                 let result = await saveSupabaseWeddingDashboard(supabaseWeddingId, weddingToSave, {
                     client: authenticatedDataClient ?? undefined,
                 });
-                if (result.error && isGuestSaveVersionConflict(undefined, result.detail)) {
+                if (result.error && (isGuestSaveVersionConflict(undefined, result.detail)
+                    || result.detail.toLowerCase().includes('event ids do not belong'))) {
                     const retryWedding = await refreshWeddingForSave();
                     if (!retryWedding) return false;
                     dashboardAtSubmission = retryWedding.draft;
@@ -2448,7 +2543,8 @@ export default function Dashboard({
                 setWeddingData(persistedWedding);
                 weddingDataRef.current = persistedWedding;
                 syncDashboardDirtyState();
-                setSaveStatus(mediaCleanupWarning ? 'Saved with image cleanup warning' : 'Saved');
+                setSaveStatus(mediaCleanupWarning ? 'Saved with image cleanup warning'
+                    : recoveredEventCount ? 'Saved. Your event edits were recovered.' : 'Saved');
             }
             const saveWarnings = [guestSaveWarning, mediaCleanupWarning].filter(Boolean);
             if (saveWarnings.length > 0) setSaveError(saveWarnings.join(' '));
@@ -2474,15 +2570,17 @@ export default function Dashboard({
     const handleResetDraft = async () => {
         if (isSaveInFlightRef.current || pendingGuestDeletionIds.current.size || guestAutosaveInFlightRef.current.size) return;
         if (!window.confirm('Discard unsaved changes and reload the last saved version?')) return;
-        clearDashboardDraft(dashboardDraftStorageKey);
-        window.localStorage.removeItem(mockDashboardDraftStorageKey);
-        setPendingWeddingMediaDeletions([]);
         if (supabaseWeddingId) {
             const refreshed = await loadSupabaseWeddingBundle(supabaseWeddingId, {
-                    includeGuests: true,
-                    client: authenticatedDataClient ?? undefined,
-                });
-            const nextWedding = refreshed.wedding ?? normalizeWedding(initialWedding ?? dashboardBaseWedding);
+                includeGuests: true,
+                client: authenticatedDataClient ?? undefined,
+            });
+            if (!refreshed.wedding || refreshed.error) {
+                setSaveError('Could not reload the saved wedding. Your unsaved changes are still available.');
+                setSaveErrorDetail(refreshed.error);
+                return;
+            }
+            const nextWedding = normalizeWedding(refreshed.wedding);
             setWeddingData(nextWedding);
             weddingDataRef.current = nextWedding;
             savedWeddingContentSignatureRef.current = getWeddingContentDraftSignature(nextWedding);
@@ -2494,6 +2592,9 @@ export default function Dashboard({
             savedWeddingContentSignatureRef.current = getWeddingContentDraftSignature(nextWedding);
             resetGuestSaveTracking(nextWedding.rsvp.guests);
         }
+        clearDashboardDraft(dashboardDraftStorageKey);
+        if (!supabaseWeddingId) window.localStorage.removeItem(mockDashboardDraftStorageKey);
+        setPendingWeddingMediaDeletions([]);
         hasUnsavedChangesRef.current = false;
         setHasUnsavedChanges(false);
         setSaveStatus('');
@@ -2744,7 +2845,9 @@ export default function Dashboard({
 
         if (supabaseWeddingId) {
             setSaveError('');
-            const result = await createSupabaseEvent(supabaseWeddingId, newEvent, weddingData.events.length);
+            const result = await createSupabaseEvent(supabaseWeddingId, newEvent, weddingData.events.length, {
+                client: authenticatedDataClient ?? undefined,
+            });
             if (result.error || !result.event) {
                 console.warn('Could not add event', result.error);
                 setSaveErrorDetail(result.error ?? '');
@@ -2783,7 +2886,7 @@ export default function Dashboard({
         }
         updateWeddingData((current) => ({
             ...current,
-            events: current.events.filter((_, eventIndex) => eventIndex !== index),
+            events: current.events.filter(event => event.id !== eventToDelete.id),
             rsvp: {
                 ...current.rsvp,
                 guests: current.rsvp.guests.map((guest) => ({
