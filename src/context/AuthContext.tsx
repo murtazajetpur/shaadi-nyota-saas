@@ -1,37 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Session, User } from '@supabase/supabase-js';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { AuthContext, type AuthProfile, type AuthResult, type AuthContextValue } from './authContextState';
 import { isPasswordRecoveryCallback, isSupabaseConfigured, supabase } from '../lib/supabaseClient';
-
-export interface AuthProfile {
-  id: string;
-  full_name: string | null;
-  phone: string | null;
-  role: 'couple' | 'admin';
-}
-
-interface AuthResult {
-  error: string | null;
-  needsEmailConfirmation?: boolean;
-}
-
-interface AuthContextValue {
-  session: Session | null;
-  user: User | null;
-  profile: AuthProfile | null;
-  isPasswordRecovery: boolean;
-  loading: boolean;
-  profileLoading: boolean;
-  profileError: string;
-  isConfigured: boolean;
-  signIn: (email: string, password: string) => Promise<AuthResult>;
-  signUp: (fullName: string, email: string, password: string) => Promise<AuthResult>;
-  requestPasswordReset: (email: string) => Promise<AuthResult>;
-  updatePassword: (password: string) => Promise<AuthResult>;
-  signOut: () => Promise<AuthResult>;
-  refreshProfile: () => Promise<void>;
-}
-
-const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 const getFriendlyError = (error: unknown) => {
   if (error instanceof Error) return error.message;
@@ -218,13 +188,3 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
-
-export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used inside AuthProvider.');
-  }
-  return context;
-}
-
-export { getFriendlyError };

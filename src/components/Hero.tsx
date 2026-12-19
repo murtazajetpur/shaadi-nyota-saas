@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useEffectEvent } from 'react';
 import './Hero.css';
 import type { SampleWeddingData } from '../data/sampleWeddingData';
 import { getOpeningRevealCrossfadeProgress } from '../data/openingReveal';
@@ -161,11 +161,13 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
         }
     };
 
+    const checkAnimationTime = useEffectEvent(checkTime);
+
     useEffect(() => {
         let animationFrame: number;
 
         const loop = () => {
-            checkTime();
+            checkAnimationTime();
             animationFrame = requestAnimationFrame(loop);
         };
 
@@ -173,7 +175,7 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
             animationFrame = requestAnimationFrame(loop);
         }
         return () => cancelAnimationFrame(animationFrame);
-    }, [isPlaying, onGaneshaReveal, onSkipRevealProgress, skipRevealImage]);
+    }, [isPlaying]);
 
 
     return (

@@ -3,10 +3,11 @@ import type { SampleWeddingData, WeddingEvent, WeddingGuest } from '../data/samp
 import type { WeddingSectionConfig } from '../data/sectionConfig';
 import type { PublicOpenInvitation } from '../lib/supabaseWeddingData';
 
-const Section2 = lazy(() => import('./Section2'));
-const Section3 = lazy(() => import('./Section3'));
+import Section2 from './Section2';
+import Section3 from './Section3';
+import Section5 from './Section5';
+
 const Section4 = lazy(() => import('./Section4'));
-const Section5 = lazy(() => import('./Section5'));
 const OpenInvitationRsvp = lazy(() => import('./OpenInvitationRsvp'));
 
 interface ClassicWeddingSectionRendererProps {

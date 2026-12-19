@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import './AuthPage.css';
 import { readSetupPlan, rememberSetupPlan } from '../lib/setupPlan';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextState';
 
 interface AuthPageProps {
   mode: 'login' | 'signup';

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import './CreateWeddingPage.css';
 import { readSetupPlan, rememberSetupPlan } from '../lib/setupPlan';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextState';
 import {
   getPackageDisplayLabel,
   type PackageType,

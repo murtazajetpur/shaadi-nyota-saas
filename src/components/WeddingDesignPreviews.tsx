@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   getWeddingBySlug,
   mockAdminWeddingsStorageKey,
@@ -442,16 +442,26 @@ function LiveMediaFitJourney({ data, variation }: { data: SampleWeddingData; var
 
 export default function WeddingDesignPreviews({ variationId }: { variationId?: string }) {
   const variation = getVariation(variationId);
+  if (!variationId) return <PreviewIndex />;
+  if (!variation) {
+    return (
+      <main className="wedding-preview-status">
+        <h1>Variation not found</h1>
+        <a href={`/${previewSlug}/preview`}>Return to design variations</a>
+      </main>
+    );
+  }
+  return <LoadedWeddingPreview variation={variation} />;
+}
+
+function LoadedWeddingPreview({ variation }: { variation: VariationDefinition }) {
   const [data, setData] = useState<SampleWeddingData | null>(null);
-  const [loading, setLoading] = useState(Boolean(variation));
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const shouldLoadWedding = Boolean(variation);
 
   useEffect(() => {
-    if (!shouldLoadWedding) return;
     let mounted = true;
     const fallbackWedding = getFallbackPreviewWedding();
-    setLoading(true);
     loadSupabaseWeddingBySlug(previewSlug, { includeGuests: false })
       .then((result) => {
         if (!mounted) return;
@@ -480,23 +490,12 @@ export default function WeddingDesignPreviews({ variationId }: { variationId?: s
     return () => {
       mounted = false;
     };
-  }, [shouldLoadWedding]);
+  }, []);
 
-  const invalidVariation = useMemo(() => variationId && !variation, [variation, variationId]);
-
-  if (!variationId) return <PreviewIndex />;
-  if (invalidVariation) {
-    return (
-      <main className="wedding-preview-status">
-        <h1>Variation not found</h1>
-        <a href={`/${previewSlug}/preview`}>Return to design variations</a>
-      </main>
-    );
-  }
   if (loading) {
     return <main className="wedding-preview-status"><p>Preparing design preview...</p></main>;
   }
-  if (error || !data || !variation) {
+  if (error || !data) {
     return (
       <main className="wedding-preview-status">
         <h1>Preview unavailable</h1>

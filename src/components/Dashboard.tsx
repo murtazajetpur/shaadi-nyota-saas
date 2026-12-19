@@ -26,7 +26,7 @@ import DashboardGuestInvitationActions from './DashboardGuestInvitationActions';
 import { isDashboardWhatsAppSent, useDashboardWhatsApp } from '../lib/dashboardWhatsApp';
 import { getGuestRsvpProgress } from '../lib/dashboardGuestInvitations';
 import { mergeDashboardEvents, recoveredDashboardEventId, remapDashboardEventIds, remapGuestEventIds } from '../lib/dashboardEventRecovery';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextState';
 import { createAuthenticatedDataClient } from '../lib/supabaseClient';
 import { updateWeddingPaymentStatus, validateWeddingSlug } from '../lib/weddingOnboarding';
 import {
@@ -4383,6 +4383,11 @@ export default function Dashboard({
                             </div>
 
                             <OpeningRevealPreview
+                                key={JSON.stringify([
+                                    weddingData.hero.videoSrc, weddingData.hero.posterSrc, weddingData.hero.revealImageSrc,
+                                    weddingData.hero.revealCtaText, weddingData.hero.skipRevealImage,
+                                    weddingData.couple.backgroundImageSrc, weddingData.music.audioSrc,
+                                ])}
                                 hero={weddingData.hero}
                                 couple={weddingData.couple}
                                 musicTitle={weddingData.music.title}
@@ -4602,6 +4607,7 @@ export default function Dashboard({
                                         </div>
 
                                         <EventVisualPicker
+                                            key={weddingData.wedding.themeKey}
                                             event={event}
                                             themeKey={weddingData.wedding.themeKey}
                                             onSelect={(visualKey) => updateEvent(index, 'eventVisualKey', visualKey)}
@@ -5593,27 +5599,12 @@ function OpeningRevealPreview({
     const hasRevealImage = Boolean(revealedImageSrc.trim());
 
     useEffect(() => {
-        setPreviewState('poster');
-        setPreviewCurrentTime(0);
-        setRevealTriggeredAt(null);
-        setRevealImageOpacity(0);
-        if (videoRef.current) {
-            videoRef.current.pause();
-            videoRef.current.currentTime = 0;
-        }
-        if (audioRef.current) {
-            audioRef.current.pause();
-            audioRef.current.currentTime = 0;
-        }
-        setPreviewAudioEnabled(false);
-        if (animationFrameRef.current) {
-            window.cancelAnimationFrame(animationFrameRef.current);
-            animationFrameRef.current = null;
-        }
-    }, [hero.videoSrc, hero.posterSrc, hero.revealImageSrc, hero.revealCtaText, hero.skipRevealImage, couple.backgroundImageSrc, musicSrc]);
-
-    useEffect(() => () => {
-        audioRef.current?.pause();
+        const audio = audioRef.current;
+        const video = videoRef.current;
+        return () => {
+            audio?.pause();
+            video?.pause();
+        };
     }, []);
 
     useEffect(() => {
@@ -6192,11 +6183,6 @@ function EventVisualPicker({
         invitedEventIds: [previewEvent.id],
         invitedEventCounts: { [previewEvent.id]: 1 },
     };
-
-    useEffect(() => {
-        setCategoryFilter('all');
-        setStyleFilter('all');
-    }, [themeKey]);
 
     return (
         <div className="event-visual-picker">

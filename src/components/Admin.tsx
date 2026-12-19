@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './Admin.css';
 import { RefreshCw, SlidersHorizontal } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextState';
 import {
     activePackageTypes,
     DEFAULT_GUEST_RECORD_LIMIT,

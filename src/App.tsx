@@ -1,17 +1,8 @@
-import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { Clock3, Link2Off, ShieldAlert } from 'lucide-react';
 import './App.css';
-import Admin from './components/Admin';
-import WhatsAppPilotPage from './components/WhatsAppPilotPage';
-import AuthPage from './components/AuthPage';
-import PasswordRecoveryPage from './components/PasswordRecoveryPage';
-import CreateWeddingPage from './components/CreateWeddingPage';
-import Dashboard from './components/Dashboard';
-import InviteExperience from './components/InviteExperience';
-import MarketingHome from './components/MarketingHome';
-import MarketingEnvelopePreview from './components/MarketingEnvelopePreview';
-import WeddingDesignPreviews from './components/WeddingDesignPreviews';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider } from './context/AuthContext';
+import { useAuth } from './context/authContextState';
 import {
   defaultWeddingSlug,
   getEventsForGuest,
@@ -40,7 +31,25 @@ import {
 } from './lib/supabaseWeddingData';
 import { createAuthenticatedDataClient, isSupabaseConfigured } from './lib/supabaseClient';
 
+import './components/Admin.css';
+import './components/AuthPage.css';
+import './components/WhatsAppPilot.css';
+import './components/CreateWeddingPage.css';
+import './components/WeddingMediaLibrary.css';
+import './components/OpenInvitationsPanel.css';
+import './components/Dashboard.css';
 import './components/Workspace.css';
+
+const Admin = lazy(() => import('./components/Admin'));
+const WhatsAppPilotPage = lazy(() => import('./components/WhatsAppPilotPage'));
+const AuthPage = lazy(() => import('./components/AuthPage'));
+const PasswordRecoveryPage = lazy(() => import('./components/PasswordRecoveryPage'));
+const CreateWeddingPage = lazy(() => import('./components/CreateWeddingPage'));
+const Dashboard = lazy(() => import('./components/Dashboard'));
+const InviteExperience = lazy(() => import('./components/InviteExperience'));
+const MarketingHome = lazy(() => import('./components/MarketingHome'));
+const MarketingEnvelopePreview = lazy(() => import('./components/MarketingEnvelopePreview'));
+const WeddingDesignPreviews = lazy(() => import('./components/WeddingDesignPreviews'));
 
 const templateDemoRoutes: Record<string, { slug: string; inviteCode: string; title: string }> = {
   'classic-envelope': {
@@ -881,7 +890,9 @@ function AppRoutes() {
 function App() {
   return (
     <AuthProvider>
-      <AppRoutes />
+      <Suspense fallback={<AccessMessage title="Loading..." message="Please wait while the page loads." />}>
+        <AppRoutes />
+      </Suspense>
     </AuthProvider>
   );
 }

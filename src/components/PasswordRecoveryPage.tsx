@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import './AuthPage.css';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextState';
 
 interface PasswordRecoveryPageProps {
   mode: 'request' | 'reset';

@@ -7,6 +7,12 @@ export default defineConfig({
   plugins: [react()],
   build: {
     rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react-vendor'
+          if (id.includes('/node_modules/@supabase/')) return 'supabase-vendor'
+        },
+      },
       input: [
         fileURLToPath(new URL('./index.html', import.meta.url)),
         fileURLToPath(new URL('./privacy-policy.html', import.meta.url)),

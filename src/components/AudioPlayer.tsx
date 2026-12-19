@@ -9,10 +9,14 @@ interface AudioPlayerProps {
     showControl?: boolean;
 }
 
-export default function AudioPlayer({ triggerPlay, audioSrc, title, audioElementId, showControl = true }: AudioPlayerProps) {
+export default function AudioPlayer(props: AudioPlayerProps) {
+    return <SourceAudioPlayer key={props.audioSrc} {...props} />;
+}
+
+function SourceAudioPlayer({ triggerPlay, audioSrc, title, audioElementId, showControl = true }: AudioPlayerProps) {
     const audioRef = useRef<HTMLAudioElement | null>(null);
     const [isPlaying, setIsPlaying] = useState(false);
-    const [hasAttemptedPlay, setHasAttemptedPlay] = useState(false);
+    const attemptedPlayRef = useRef(false);
     const fadeFrameRef = useRef<number | null>(null);
 
     const fadeInAudio = useCallback(() => {
@@ -29,7 +33,7 @@ export default function AudioPlayer({ triggerPlay, audioSrc, title, audioElement
 
         const fadeAudio = (currentTime: number) => {
             const elapsed = currentTime - startTime;
-            const progress = Math.min(elapsed / fadeDurationMs, 1);
+            const progress = Math.max(0, Math.min(elapsed / fadeDurationMs, 1));
 
             if (audioRef.current) {
                 audioRef.current.volume = Math.min(1, startVolume + ((1 - startVolume) * progress));
@@ -45,7 +49,7 @@ export default function AudioPlayer({ triggerPlay, audioSrc, title, audioElement
         fadeFrameRef.current = requestAnimationFrame(fadeAudio);
     }, []);
 
-    const playAudio = useCallback(async (fade = true) => {
+    const playAudio = useCallback((fade = true) => {
         const audio = audioRef.current;
         if (!audio || !audioSrc) return;
 
@@ -56,14 +60,15 @@ export default function AudioPlayer({ triggerPlay, audioSrc, title, audioElement
         audio.muted = false;
         if (fade) audio.volume = 0;
 
-        try {
-            await audio.play();
-            setIsPlaying(true);
-            if (fade) fadeInAudio();
-        } catch (err) {
-            setIsPlaying(false);
-            console.warn('Audio playback was blocked by browser:', err);
-        }
+        audio.play()
+            .then(() => {
+                if (audioRef.current === audio && fade && !audio.paused) fadeInAudio();
+            })
+            .catch((err: unknown) => {
+                if (audioRef.current !== audio) return;
+                setIsPlaying(false);
+                console.warn('Audio playback was blocked by browser:', err);
+            });
     }, [audioSrc, fadeInAudio]);
 
     const toggleAudio = useCallback(() => {
@@ -78,17 +83,6 @@ export default function AudioPlayer({ triggerPlay, audioSrc, title, audioElement
 
         void playAudio(false);
     }, [isPlaying, playAudio]);
-
-    useEffect(() => {
-        setHasAttemptedPlay(false);
-        setIsPlaying(false);
-        if (audioRef.current) {
-            audioRef.current.pause();
-            audioRef.current.currentTime = 0;
-            audioRef.current.setAttribute('src', audioSrc);
-            audioRef.current.load();
-        }
-    }, [audioSrc]);
 
     useEffect(() => {
         const audio = audioRef.current;
@@ -106,22 +100,20 @@ export default function AudioPlayer({ triggerPlay, audioSrc, title, audioElement
             audio.removeEventListener('play', handlePlay);
             audio.removeEventListener('pause', handlePause);
             audio.removeEventListener('ended', handleEnded);
-        };
-    }, []);
-
-    useEffect(() => {
-        return () => {
+            audio.pause();
+            attemptedPlayRef.current = false;
             if (fadeFrameRef.current !== null) {
                 cancelAnimationFrame(fadeFrameRef.current);
+                fadeFrameRef.current = null;
             }
         };
     }, []);
 
     useEffect(() => {
-        if (!triggerPlay || hasAttemptedPlay || !audioRef.current) return;
-        setHasAttemptedPlay(true);
+        if (!triggerPlay || attemptedPlayRef.current || !audioRef.current) return;
+        attemptedPlayRef.current = true;
         void playAudio(true);
-    }, [triggerPlay, hasAttemptedPlay, playAudio]);
+    }, [triggerPlay, playAudio]);
 
     return (
         <div className={`audio-player-container ${showControl ? '' : 'is-hidden'}`}>
