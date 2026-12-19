@@ -155,6 +155,7 @@ interface SupabaseEventRow {
   event_text_position?: NonNullable<WeddingEvent['eventTextPosition']> | null;
   event_animation_key: WeddingEvent['eventAnimationKey'] | null;
   event_show_calendar?: boolean | null;
+  event_time_zone?: string | null;
   event_show_invited_count?: boolean | null;
   guest_invited_count?: number | null;
   guest_invitee_count_display_mode?: InviteeCountDisplayMode | null;
@@ -448,6 +449,7 @@ const mapEventRow = (row: SupabaseEventRow): WeddingEvent => ({
   eventTextPosition: normalizeEventTextPosition(row.event_text_position),
   eventAnimationKey: normalizeEventAnimationKey(row.event_animation_key),
   eventShowCalendar: row.event_show_calendar !== false,
+  eventTimeZone: row.event_time_zone ?? undefined,
   eventShowInvitedCount: row.event_show_invited_count === true,
   guestInvitedCount: row.guest_invited_count ?? undefined,
   eventName: row.event_name,
@@ -617,9 +619,44 @@ const mapWeddingBundle = (
 };
 
 
+async function readWeddingGuests(weddingId: string, client: SupabaseClient, signal?: AbortSignal) {
+  const [guestResult, inviteResult] = await Promise.all([
+    readWeddingRows<SupabaseGuestRow>((from, to) => {
+      const query = client.from('guests').select('*').eq('wedding_id', weddingId)
+        .order('created_at', { ascending: false }).order('id').range(from, to);
+      if (signal) query.abortSignal(signal);
+      return query.overrideTypes<SupabaseGuestRow[], { merge: false }>();
+    }),
+    readWeddingRows<SupabaseGuestEventInviteRow>((from, to) => {
+      const query = client.from('guest_event_invites').select('*').eq('wedding_id', weddingId)
+        .order('guest_id').order('event_id').range(from, to);
+      if (signal) query.abortSignal(signal);
+      return query.overrideTypes<SupabaseGuestEventInviteRow[], { merge: false }>();
+    }),
+  ]);
+  return {
+    guests: guestResult.rows,
+    invites: inviteResult.rows,
+    error: guestResult.error || inviteResult.error,
+  };
+}
+
+export async function loadSupabaseWeddingGuests(
+  weddingId: string,
+  options: { signal?: AbortSignal; client?: SupabaseClient } = {}
+) {
+  const client = options.client ?? supabase;
+  if (!client) return { guests: [], error: 'Supabase is not configured.' };
+  const result = await readWeddingGuests(weddingId, client, options.signal);
+  return {
+    guests: result.error ? [] : mapGuestRows(result.guests, result.invites),
+    error: result.error,
+  };
+}
+
 export async function loadSupabaseWeddingBundle(
   weddingId: string,
-  options: { includeGuests?: boolean; signal?: AbortSignal; client?: SupabaseClient } = {}
+  options: { includeGuests?: boolean; includeEvents?: boolean; signal?: AbortSignal; client?: SupabaseClient } = {}
 ) {
   const client = options.client ?? supabase;
   if (!client) return { wedding: null, error: 'Supabase is not configured.' };
@@ -636,7 +673,7 @@ export async function loadSupabaseWeddingBundle(
   const [{ data: wedding, error: weddingError }, { data: settings, error: settingsError }, { data: events, error: eventsError }] = await Promise.all([
     weddingQuery.single(),
     settingsQuery.maybeSingle(),
-    eventsQuery,
+    options.includeEvents === false ? Promise.resolve({ data: [], error: null }) : eventsQuery,
   ]);
 
   if (weddingError) return { wedding: null, error: weddingError.message };
@@ -645,25 +682,11 @@ export async function loadSupabaseWeddingBundle(
 
   let guests: SupabaseGuestRow[] = [];
   let invites: SupabaseGuestEventInviteRow[] = [];
-
   if (options.includeGuests) {
-    const [guestResult, inviteResult] = await Promise.all([
-      readWeddingRows<SupabaseGuestRow>((from, to) => {
-        const query = client.from('guests').select('*').eq('wedding_id', weddingId)
-          .order('created_at', { ascending: false }).order('id').range(from, to);
-        if (options.signal) query.abortSignal(options.signal);
-        return query.overrideTypes<SupabaseGuestRow[], { merge: false }>();
-      }),
-      readWeddingRows<SupabaseGuestEventInviteRow>((from, to) => {
-        const query = client.from('guest_event_invites').select('*').eq('wedding_id', weddingId)
-          .order('guest_id').order('event_id').range(from, to);
-        if (options.signal) query.abortSignal(options.signal);
-        return query.overrideTypes<SupabaseGuestEventInviteRow[], { merge: false }>();
-      }),
-    ]);
-    if (guestResult.error || inviteResult.error) return { wedding: null, error: guestResult.error || inviteResult.error };
-    guests = guestResult.rows;
-    invites = inviteResult.rows;
+    const result = await readWeddingGuests(weddingId, client, options.signal);
+    if (result.error) return { wedding: null, error: result.error };
+    guests = result.guests;
+    invites = result.invites;
   }
 
   return {
@@ -711,7 +734,7 @@ export async function loadSupabaseWeddingBySlug(slug: string, options: { include
 
   const { data, error } = await publicSupabase
     .from('weddings')
-    .select('id')
+    .select('id, package_type')
     .eq('slug', slug)
     .eq('status', 'published')
     .eq('payment_status', 'paid')
@@ -720,7 +743,7 @@ export async function loadSupabaseWeddingBySlug(slug: string, options: { include
   if (error) return { wedding: null, weddingId: '', error: error.message };
   if (!data) return { wedding: null, weddingId: '', error: 'This wedding website is not published or the link is invalid.' };
 
-  return loadSupabaseWeddingBundle(data.id as string, { ...options, client: publicSupabase });
+  return loadSupabaseWeddingBundle(data.id as string, { ...options, includeEvents: data.package_type === 'basic', client: publicSupabase });
 }
 
 export async function loadSupabasePersonalizedInvite(slug: string, inviteCode: string) {
@@ -1086,6 +1109,7 @@ const eventToRow = (
   ...(includeTextPosition ? { event_text_position: useLegacyTextPosition ? getLegacyEventTextPosition(event.eventTextPosition) : normalizeEventTextPosition(event.eventTextPosition) } : {}),
   ...(includeAnimationKey ? { event_animation_key: normalizeEventAnimationKey(event.eventAnimationKey) } : {}),
   ...(includeShowCalendar ? { event_show_calendar: event.eventShowCalendar !== false } : {}),
+  ...(event.eventTimeZone !== undefined ? { event_time_zone: event.eventTimeZone || null } : {}),
   ...(includeShowInvitedCount ? { event_show_invited_count: event.eventShowInvitedCount === true } : {}),
   event_name: event.eventName.trim() || 'Untitled Event',
   date_label: event.date,
@@ -1341,6 +1365,7 @@ const eventToTransactionalRow = (event: WeddingEvent, sortOrder: number, useLega
   event_text_position: useLegacyTextPosition ? getLegacyEventTextPosition(event.eventTextPosition) : normalizeEventTextPosition(event.eventTextPosition),
   event_animation_key: event.eventAnimationKey,
   event_show_calendar: event.eventShowCalendar !== false,
+  ...(event.eventTimeZone !== undefined ? { event_time_zone: event.eventTimeZone || null } : {}),
   event_show_invited_count: event.eventShowInvitedCount === true,
   event_name: event.eventName,
   date_label: event.date,
@@ -1846,18 +1871,22 @@ export async function importSupabaseGuests(
 export async function loadSupabaseRsvpResponses(
   weddingId: string,
   weddingSlug: string,
-  guests: WeddingGuest[]
+  guests: WeddingGuest[],
+  options: { signal?: AbortSignal; client?: SupabaseClient } = {}
 ) {
-  const client = supabase;
+  const client = options.client ?? supabase;
   if (!client) return { responses: [], error: 'Supabase is not configured.' };
 
   const selectResponses = (includeAttendingCount: boolean) => {
     const columns = includeAttendingCount
       ? 'wedding_id,guest_id,event_id,status,updated_at,attending_count'
       : 'wedding_id,guest_id,event_id,status,updated_at';
-    return readWeddingRows<SupabaseRsvpResponseRow>((from, to) => client.from('rsvp_responses').select(columns)
-      .eq('wedding_id', weddingId).order('guest_id').order('event_id').range(from, to)
-      .overrideTypes<SupabaseRsvpResponseRow[], { merge: false }>());
+    return readWeddingRows<SupabaseRsvpResponseRow>((from, to) => {
+      const query = client.from('rsvp_responses').select(columns)
+        .eq('wedding_id', weddingId).order('guest_id').order('event_id').range(from, to);
+      if (options.signal) query.abortSignal(options.signal);
+      return query.overrideTypes<SupabaseRsvpResponseRow[], { merge: false }>();
+    });
   };
   let result = await selectResponses(true);
   if (result.error.toLowerCase().includes('attending_count')) result = await selectResponses(false);

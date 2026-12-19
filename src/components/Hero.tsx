@@ -26,12 +26,16 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
     const [isPlaying, setIsPlaying] = useState(false);
     const [ctaFadingOut, setCtaFadingOut] = useState(false);
     const [isVideoReady, setIsVideoReady] = useState(previewMode);
+    const [videoUnavailable, setVideoUnavailable] = useState(!videoSrc.trim());
+    const [openingComplete, setOpeningComplete] = useState(false);
     const skipRevealImage = hero.skipRevealImage === true;
     const [revealImageOpacity, setRevealImageOpacity] = useState(previewMode && !skipRevealImage ? 1 : 0);
     const [isCompleting, setIsCompleting] = useState(false);
     const revealedRef = useRef(false);
     const completeTimeoutRef = useRef<number | null>(null);
     const skipRevealTransitionStartedRef = useRef(false);
+    const hasStartedRef = useRef(false);
+    const openingRequestedRef = useRef(false);
 
 
     const getAudioElement = () => {
@@ -58,61 +62,83 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
         };
     }, []);
 
+    const playAudioFromGesture = () => {
+        const audio = getAudioElement();
+        if (!audio || !audio.paused || audio.muted) return;
+        if (!audio.getAttribute('src')) audio.setAttribute('src', audioSrc);
+        audio.volume = 0;
+        audio.play().catch(() => { /* Music is optional. */ });
+    };
+
+    const startInvitation = () => {
+        if (hasStartedRef.current) return;
+        hasStartedRef.current = true;
+        onHeroStart();
+    };
+
+    const finishWithoutVideo = () => {
+        if (completeTimeoutRef.current !== null) return;
+        openingRequestedRef.current = true;
+        setVideoUnavailable(true);
+        setIsVideoReady(true);
+        setCtaFadingOut(true);
+        setIsPlaying(false);
+        videoRef.current?.pause();
+        startInvitation();
+        if (!skipRevealImage && !revealedRef.current) {
+            revealedRef.current = true;
+            onGaneshaReveal();
+        }
+        completeHeroAfterRevealSettles();
+    };
+
     const handleTap = () => {
-        if (!isPlaying && !ctaFadingOut) {
-            setCtaFadingOut(true);
+        if (openingRequestedRef.current) return;
+        openingRequestedRef.current = true;
+        setCtaFadingOut(true);
+        playAudioFromGesture();
 
-            // 1. Play audio synchronously right here in the click handler
-            // to prevent iOS Safari from blocking it. Do this irrespective of video state.
-            const audioEl = getAudioElement();
-            if (audioEl && audioEl.paused) {
-                if (!audioEl.getAttribute('src')) {
-                    audioEl.setAttribute('src', audioSrc);
-                }
-                if (!audioEl.muted) {
-                    audioEl.volume = 0; // Let AudioPlayer handle the fade-in via triggerPlay
-                    audioEl.play().catch(err => console.error("Audio synchronous play blocked:", err));
-                }
-            }
-
-            // 2. Play video
-            if (videoRef.current) {
-                videoRef.current.muted = true;
-                const playPromise = videoRef.current.play();
-
-                if (playPromise !== undefined) {
-                    playPromise.then(() => {
-                        setIsPlaying(true);
-                    }).catch(err => {
-                        console.error("Video play failed or is buffering:", err);
-                        // If it fails to play immediately (e.g. buffering), we still want to 
-                        // register it as 'playing' so the UI progresses and video auto-recovers
-                        setIsPlaying(true);
-                    });
-                } else {
-                    setIsPlaying(true);
-                }
+        const video = videoRef.current;
+        if (!video || videoUnavailable || video.error || !videoSrc.trim()) {
+            finishWithoutVideo();
+            return;
+        }
+        video.muted = true;
+        try {
+            const playing = video.play();
+            if (playing) {
+                playing.then(() => {
+                    if (completeTimeoutRef.current === null) setIsPlaying(true);
+                }).catch(finishWithoutVideo);
             } else {
-                // Fallback if video ref is missing for some reason
                 setIsPlaying(true);
             }
+        } catch {
+            finishWithoutVideo();
         }
     };
 
-    const hasStartedRef = useRef(false);
+    const handleVideoError = () => {
+        setVideoUnavailable(true);
+        setIsVideoReady(true);
+        if (openingRequestedRef.current) finishWithoutVideo();
+    };
+
+    const handleSkip = () => {
+        if (!openingRequestedRef.current) playAudioFromGesture();
+        finishWithoutVideo();
+    };
 
     const handleVideoPlay = () => {
-        if (!hasStartedRef.current) {
-            hasStartedRef.current = true;
-            onHeroStart();
+        if (completeTimeoutRef.current !== null) {
+            videoRef.current?.pause();
+            return;
         }
-
-        const audioEl = getAudioElement();
-        if (audioEl && audioEl.paused && !audioEl.muted) {
-            if (!audioEl.getAttribute('src')) {
-                audioEl.setAttribute('src', audioSrc);
-            }
-            audioEl.play().catch(err => console.error("Audio play blocked on video play event:", err));
+        startInvitation();
+        const audio = getAudioElement();
+        if (audio && audio.paused && !audio.muted) {
+            if (!audio.getAttribute('src')) audio.setAttribute('src', audioSrc);
+            audio.play().catch(() => { /* Music is optional. */ });
         }
     };
 
@@ -122,6 +148,7 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
         videoRef.current?.pause();
         onSkipRevealProgress?.(1);
         completeTimeoutRef.current = window.setTimeout(() => {
+            setOpeningComplete(true);
             onHeroComplete();
         }, 80);
     }
@@ -135,11 +162,13 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
         setRevealImageOpacity(1);
         setIsCompleting(true);
         completeTimeoutRef.current = window.setTimeout(() => {
+            setOpeningComplete(true);
+            setIsPlaying(false);
             onHeroComplete();
         }, 450);
     }
     const checkTime = () => {
-        if (videoRef.current && isPlaying) {
+        if (videoRef.current && isPlaying && completeTimeoutRef.current === null) {
             const time = videoRef.current.currentTime;
             const duration = videoRef.current.duration;
 
@@ -162,6 +191,27 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
     };
 
     const checkAnimationTime = useEffectEvent(checkTime);
+    const recoverStalledVideo = useEffectEvent(finishWithoutVideo);
+
+    useEffect(() => {
+        if (!ctaFadingOut || openingComplete) return;
+        let lastTime = videoRef.current?.currentTime ?? 0;
+        let lastProgress = Date.now();
+        const timer = window.setInterval(() => {
+            if (completeTimeoutRef.current !== null) {
+                window.clearInterval(timer);
+                return;
+            }
+            const time = videoRef.current?.currentTime ?? 0;
+            if (time !== lastTime) {
+                lastTime = time;
+                lastProgress = Date.now();
+            } else if (Date.now() - lastProgress >= 8000) {
+                recoverStalledVideo();
+            }
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [ctaFadingOut, openingComplete]);
 
     useEffect(() => {
         let animationFrame: number;
@@ -193,6 +243,7 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
                     onTimeUpdate={checkTime}
                     onCanPlay={handleVideoReady}
                     onLoadedData={handleVideoReady}
+                    onError={handleVideoError}
                     onEnded={() => {
                         if (!skipRevealImage && !revealedRef.current) {
                             revealedRef.current = true;
@@ -213,7 +264,7 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
             ) : !skipRevealImage && (
                 <img
                     className="hero-reveal-image"
-                    src={getOptimizedAssetPath(hero.revealImageSrc)}
+                    src={getOptimizedAssetPath(hero.revealImageSrc || hero.posterSrc)}
                     alt={hero.revealImageAlt}
                     style={{ opacity: revealImageOpacity }}
                 />
@@ -221,16 +272,20 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
 
             {!previewMode && (
                 <div
-                    className={`video-loading-overlay ${isVideoReady ? 'fade-out' : ''}`}
-                    style={{ backgroundImage: `url('${hero.posterSrc}')` }}
+                    className={`video-loading-overlay ${isVideoReady || videoUnavailable ? 'fade-out' : ''}`}
+                    style={{ backgroundImage: `url(${JSON.stringify(getOptimizedAssetPath(hero.posterSrc))})` }}
                     onClick={handleTap}
                 />
             )}
 
-            {!previewMode && !isPlaying && (
+            {!previewMode && !isPlaying && !openingComplete && !ctaFadingOut && (
                 <div className={`hero-cta-overlay ${ctaFadingOut ? 'fading-out' : ''}`} onClick={handleTap}>
-                    <button className="hero-btn">{hero.revealCtaText}</button>
+                    <button className="hero-btn">{videoUnavailable ? 'Open invitation' : hero.revealCtaText}</button>
                 </div>
+            )}
+
+            {!previewMode && !openingComplete && !isCompleting && (
+                <button type="button" className="hero-skip-button" onClick={handleSkip}>Skip opening</button>
             )}
 
             {!previewMode && showScrollPrompt && <OpeningRevealScrollPrompt />}

@@ -2,6 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const defaultPreviewImage = '/assets/brand/shaadi-nyota-logo.png';
+const appRoutes = new Set([
+  'admin', 'api', 'assets', 'checkout', 'create-wedding', 'dashboard', 'forgot-password',
+  'login', 'marketing-envelope-preview', 'privacy-policy', 'refund-policy', 'reset-password',
+  'signup', 'templates', 'terms',
+]);
 
 const firstQueryValue = (value) => Array.isArray(value) ? value[0] : value;
 
@@ -27,24 +32,49 @@ const toAbsoluteUrl = (value, origin) => {
   return `${origin}${value.startsWith('/') ? value : `/${value}`}`;
 };
 
-const getInvitePreviewSettings = async (slug, inviteCode) => {
+const getInvitePreviewSettings = async (slug, kind, inviteCode) => {
   const supabaseUrl = process.env.VITE_SUPABASE_URL;
   const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !supabaseAnonKey) return null;
 
-  const response = await fetch(`${supabaseUrl}/rest/v1/rpc/get_public_invite_by_code`, {
-    method: 'POST',
-    signal: AbortSignal.timeout(5000),
-    headers: {
-      apikey: supabaseAnonKey,
-      authorization: `Bearer ${supabaseAnonKey}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({ wedding_slug: slug, invite_code: inviteCode }),
-  });
+  const signal = AbortSignal.timeout(5000);
+  const headers = {
+    apikey: supabaseAnonKey,
+    authorization: `Bearer ${supabaseAnonKey}`,
+    'content-type': 'application/json',
+  };
 
-  if (!response.ok) return null;
-  return response.json();
+  if (kind !== 'public') {
+    const isGroup = kind === 'group';
+    const rpc = isGroup ? 'get_public_open_invitation_by_code' : 'get_public_invite_by_code';
+    const response = await fetch(`${supabaseUrl}/rest/v1/rpc/${rpc}`, {
+      method: 'POST',
+      signal,
+      headers,
+      body: JSON.stringify({ wedding_slug: slug, [isGroup ? 'open_invite_code' : 'invite_code']: inviteCode }),
+    });
+    return response.ok ? response.json() : null;
+  }
+
+  const weddingQuery = new URLSearchParams({
+    slug: `eq.${slug}`,
+    status: 'eq.published',
+    payment_status: 'eq.paid',
+    select: 'id,display_name,bride_name,groom_name,page_title',
+    limit: '1',
+  });
+  const weddingResponse = await fetch(`${supabaseUrl}/rest/v1/weddings?${weddingQuery}`, { headers, signal });
+  if (!weddingResponse.ok) return null;
+  const [wedding] = await weddingResponse.json();
+  if (!wedding) return null;
+  const settingsQuery = new URLSearchParams({
+    wedding_id: `eq.${wedding.id}`,
+    select: 'whatsapp_preview_title,whatsapp_preview_description,whatsapp_preview_image_src,hero_reveal_image_src',
+    limit: '1',
+  });
+  const settingsResponse = await fetch(`${supabaseUrl}/rest/v1/wedding_settings?${settingsQuery}`, { headers, signal });
+  const settings = settingsResponse.ok ? (await settingsResponse.json())[0] : null;
+  return { wedding, settings };
 };
 
 const injectPreviewMeta = (html, metadata) => {
@@ -57,6 +87,7 @@ const injectPreviewMeta = (html, metadata) => {
   const tags = [
     `<title>${escapeHtml(metadata.title)}</title>`,
     `<meta name="description" content="${escapeHtml(metadata.description)}">`,
+    '<meta name="robots" content="noindex, nofollow">',
     '<meta property="og:type" content="website">',
     '<meta property="og:site_name" content="Shaadi Nyota">',
     `<meta property="og:title" content="${escapeHtml(metadata.title)}">`,
@@ -75,8 +106,11 @@ const injectPreviewMeta = (html, metadata) => {
 
 export default async function handler(request, response) {
   const slug = firstQueryValue(request.query.slug)?.trim().toLowerCase();
-  const inviteCode = firstQueryValue(request.query.guestCode)?.trim();
-  if (!slug || !inviteCode || !/^[a-z0-9-]+$/.test(slug) || !/^[a-zA-Z0-9_-]+$/.test(inviteCode)) {
+  const groupCode = firstQueryValue(request.query.groupCode)?.trim();
+  const guestCode = firstQueryValue(request.query.guestCode)?.trim();
+  const kind = groupCode ? 'group' : guestCode ? 'personalized' : 'public';
+  const inviteCode = groupCode || guestCode;
+  if (!slug || !/^[a-z0-9-]+$/.test(slug) || (inviteCode && !/^[a-zA-Z0-9_-]+$/.test(inviteCode))) {
     return response.status(400).send('Invalid invitation link.');
   }
 
@@ -87,9 +121,14 @@ export default async function handler(request, response) {
     return response.status(500).send('Could not load the invitation website.');
   }
 
+  if (kind === 'public' && appRoutes.has(slug)) {
+    response.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return response.status(200).send(html);
+  }
+
   let payload = null;
   try {
-    payload = await getInvitePreviewSettings(slug, inviteCode);
+    payload = await getInvitePreviewSettings(slug, kind, inviteCode);
   } catch {
     payload = null;
   }
@@ -103,13 +142,15 @@ export default async function handler(request, response) {
     || wedding?.page_title?.trim()
     || `${coupleName} Invitation`;
   const description = settings?.whatsapp_preview_description?.trim()
-    || `You are invited to celebrate ${coupleName}. Open your personalized wedding invitation.`;
+    || (wedding ? `You are invited to celebrate ${coupleName}. Open your wedding invitation.` : 'Open your wedding invitation on Shaadi Nyota.');
   const origin = getRequestOrigin(request);
   const imageUrl = toAbsoluteUrl(
     settings?.whatsapp_preview_image_src || settings?.hero_reveal_image_src,
     origin
   );
-  const canonicalUrl = `${origin}/${encodeURIComponent(slug)}/invite/${encodeURIComponent(inviteCode)}`;
+  const path = kind === 'public' ? `/${encodeURIComponent(slug)}`
+    : `/${encodeURIComponent(slug)}/${kind === 'group' ? 'open' : 'invite'}/${encodeURIComponent(inviteCode)}`;
+  const canonicalUrl = origin + path;
   const output = injectPreviewMeta(html, { title, description, imageUrl, canonicalUrl });
 
   response.setHeader('Content-Type', 'text/html; charset=utf-8');

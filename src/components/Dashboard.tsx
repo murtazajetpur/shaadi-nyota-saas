@@ -1,4 +1,4 @@
-import { Component, Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { Component, Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import {
     Check,
     CheckCircle2,
@@ -25,6 +25,7 @@ import './Dashboard.css';
 import DashboardGuestInvitationActions from './DashboardGuestInvitationActions';
 import { isDashboardWhatsAppSent, useDashboardWhatsApp } from '../lib/dashboardWhatsApp';
 import { getGuestRsvpProgress } from '../lib/dashboardGuestInvitations';
+import { eventTimeZoneOptions, getEventCalendarUrl, getEventTimeZone } from '../lib/eventCalendar';
 import { mergeDashboardEvents, recoveredDashboardEventId, remapDashboardEventIds, remapGuestEventIds } from '../lib/dashboardEventRecovery';
 import { useAuth } from '../context/authContextState';
 import { createAuthenticatedDataClient } from '../lib/supabaseClient';
@@ -35,6 +36,7 @@ import {
     deleteSupabaseGuests,
     importSupabaseGuests,
     loadSupabaseRsvpResponses,
+    loadSupabaseWeddingGuests,
     loadSupabaseWeddingBundle,
     saveSupabaseGuestDraft,
     saveSupabaseWeddingDashboard,
@@ -1518,32 +1520,92 @@ export default function Dashboard({
         };
     }, [supabaseWeddingId]);
 
-    useEffect(() => {
-        let cancelled = false;
-        if ((activeTab === 'guests' || activeTab === 'rsvp') && hasDashboardRsvpAccess) {
-            if (supabaseWeddingId) {
-                setIsRsvpLoading(true);
-                loadSupabaseRsvpResponses(
-                    supabaseWeddingId,
-                    weddingData.wedding.slug,
-                    weddingData.rsvp.guests
-                ).then((result) => {
-                    if (cancelled) return;
-                    setIsRsvpLoading(false);
-                    setRsvpLoadFailed(Boolean(result.error));
-                    if (!result.error) {
-                        setRsvpResponses(result.responses);
-                    } else {
-                        console.warn('Could not load RSVP responses', result.error);
-                    }
-                });
-            } else {
-                setRsvpResponses(loadStoredRsvpResponses());
-            }
-        }
-        return () => { cancelled = true; };
-    }, [activeTab, hasDashboardRsvpAccess, rsvpLoadAttempt, supabaseWeddingId, weddingData.wedding.slug, weddingData.rsvp.guests]);
+    // Merge fresh server activity into the roster without replacing unsaved
+    // website content, edits in progress, or the guest-save version baseline.
+    const getActivityRefreshRoster = useEffectEvent(() => {
+        if (editingGuestField || isSaveInFlightRef.current || guestCsvImportInFlightRef.current
+            || pendingGuestDeletionIds.current.size || guestAutosaveInFlightRef.current.size) return null;
+        return weddingDataRef.current.rsvp.guests;
+    });
 
+    const applyActivityRefresh = useEffectEvent((startingRoster: WeddingGuest[], guests: WeddingGuest[], responses: StoredRsvpResponse[]) => {
+        if (weddingDataRef.current.rsvp.guests !== startingRoster || editingGuestField
+            || isSaveInFlightRef.current || guestCsvImportInFlightRef.current
+            || pendingGuestDeletionIds.current.size || guestAutosaveInFlightRef.current.size) return false;
+        const current = weddingDataRef.current;
+        const dirtyIds = dirtyGuestIdsRef.current;
+        const merged = mergeAuthoritativeGuests(current.rsvp.guests, guests, dirtyIds);
+        const savedSnapshots = savedGuestSnapshotsRef.current;
+        for (const id of savedSnapshots.keys()) {
+            if (!dirtyIds.has(id)) savedSnapshots.delete(id);
+        }
+        for (const guest of guests) {
+            if (!dirtyIds.has(guest.id)) savedSnapshots.set(guest.id, cloneGuestDraft(guest));
+        }
+        if (JSON.stringify(merged) !== JSON.stringify(current.rsvp.guests)) {
+            const next = { ...current, rsvp: { ...current.rsvp, guests: merged } };
+            weddingDataRef.current = next;
+            setWeddingData(next);
+            syncDashboardDirtyState();
+        }
+        setRsvpResponses(responses);
+        return true;
+    });
+
+    useEffect(() => {
+        if ((activeTab !== 'guests' && activeTab !== 'rsvp') || !hasDashboardRsvpAccess) return;
+        if (!supabaseWeddingId) {
+            setRsvpResponses(loadStoredRsvpResponses());
+            setIsRsvpLoading(false);
+            return;
+        }
+
+        let cancelled = false;
+        let inFlight = false;
+        const request = new AbortController();
+        const refresh = async (showLoading = false) => {
+            if (cancelled || inFlight || document.visibilityState === 'hidden') return;
+            const startingRoster = getActivityRefreshRoster();
+            if (!startingRoster) {
+                setIsRsvpLoading(false);
+                return;
+            }
+            inFlight = true;
+            if (showLoading) setIsRsvpLoading(true);
+            try {
+                const options = { signal: request.signal, client: authenticatedDataClient ?? undefined };
+                const guestResult = await loadSupabaseWeddingGuests(supabaseWeddingId, options);
+                if (guestResult.error) throw Error(guestResult.error);
+                const result = await loadSupabaseRsvpResponses(supabaseWeddingId, weddingData.wedding.slug, guestResult.guests, options);
+                if (result.error) throw Error(result.error);
+                if (!cancelled && applyActivityRefresh(startingRoster, guestResult.guests, result.responses)) {
+                    setRsvpLoadFailed(false);
+                }
+            } catch (error) {
+                if (!cancelled) {
+                    setRsvpLoadFailed(true);
+                    console.warn('Could not refresh RSVP activity', error);
+                }
+            } finally {
+                inFlight = false;
+                if (!cancelled) setIsRsvpLoading(false);
+            }
+        };
+        const refreshWhenVisible = () => {
+            if (document.visibilityState === 'visible') void refresh();
+        };
+        void refresh(true);
+        const timer = window.setInterval(refreshWhenVisible, 30000);
+        window.addEventListener('focus', refreshWhenVisible);
+        document.addEventListener('visibilitychange', refreshWhenVisible);
+        return () => {
+            cancelled = true;
+            request.abort();
+            window.clearInterval(timer);
+            window.removeEventListener('focus', refreshWhenVisible);
+            document.removeEventListener('visibilitychange', refreshWhenVisible);
+        };
+    }, [activeTab, hasDashboardRsvpAccess, rsvpLoadAttempt, supabaseWeddingId, weddingData.wedding.slug, authenticatedDataClient]);
 
     useEffect(() => {
         if (activeTab !== 'guests' || !hasDashboardGuestAccess) return;
@@ -4266,7 +4328,7 @@ export default function Dashboard({
 
                 {activeTab === 'link-preview' && (
                     <div className="dashboard-panel link-preview-panel">
-                        <div className="dashboard-panel-header"><h2>Link preview</h2><p>Choose the image and text guests see when you share their personalized invitation link.</p></div>
+                        <div className="dashboard-panel-header"><h2>Link preview</h2><p>Choose the image and text guests see when you share your wedding website, a guest invitation or a group invitation.</p></div>
                         <div className="link-preview-layout">
                             <section className="link-preview-fields" aria-label="Link card settings">
                                 <TextField label="Card title" value={weddingData.whatsapp.previewTitle} onChange={(value) => updateLinkPreview('previewTitle', value)} />
@@ -4542,6 +4604,14 @@ export default function Dashboard({
                                                     />
                                                     <TextField label="Date" value={event.date} error={validation.events[index]?.date} onChange={(value) => updateEvent(index, 'date', value)} />
                                                     <TextField label="Start time" value={event.startTime} error={validation.events[index]?.startTime} onChange={(value) => updateEvent(index, 'startTime', value)} />
+                                                    <SelectField label="Event time zone"
+                                                        value={event.eventTimeZone ?? ''}
+                                                        options={eventTimeZoneOptions}
+                                                        optionLabels={{ '': getEventTimeZone(event) ? 'Automatic (' + getEventTimeZone(event) + ')' : 'Choose the venue time zone' }}
+                                                        onChange={(value) => updateEvent(index, 'eventTimeZone', value)} />
+                                                    {event.eventShowCalendar !== false && !getEventCalendarUrl(event) && (
+                                                        <p className="dashboard-note" role="status">Add a valid date, start time and venue time zone to enable Add to Calendar. Example: 31 January 2027, 7:00 PM.</p>
+                                                    )}
                                                 </div>
                                             </section>
 
@@ -4654,6 +4724,7 @@ export default function Dashboard({
                                             {dashboardWhatsApp.loading || isGuestMessageHistoryLoading ? "Refreshing sharing history…" : "Refresh sharing history"}
                                         </button>
                                     )}
+                                    <button type="button" className="dashboard-primary-btn secondary" disabled={isRsvpLoading} onClick={() => setRsvpLoadAttempt((attempt) => attempt + 1)}>Refresh guests</button>
                                     <button type="button" className="dashboard-primary-btn secondary guest-export-button" onClick={exportGuestsCsv}>Export CSV</button>
                                     <div className="guest-add-actions" role="group" aria-label="Add guests">
                                         <button type="button" className="dashboard-primary-btn secondary guest-import-toggle"
@@ -5232,6 +5303,8 @@ export default function Dashboard({
                         <div className="dashboard-panel-header dashboard-panel-header-row">
                             <h2>RSVP responses</h2>
                             <div className="dashboard-header-actions">
+                                <button className="dashboard-primary-btn secondary" type="button" disabled={isRsvpLoading}
+                                    onClick={() => setRsvpLoadAttempt((attempt) => attempt + 1)}>Refresh responses</button>
                                 <button className="dashboard-primary-btn secondary" type="button" disabled={isRsvpLoading || rsvpLoadFailed} onClick={exportRsvpCsv}>
                                     Export RSVP CSV
                                 </button>

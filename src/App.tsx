@@ -8,6 +8,7 @@ import {
   getEventsForGuest,
   getGuestByInviteCode,
   getWeddingBySlug,
+  hasRsvpAccess,
   isPersonalizedInvitePath,
   mockAdminWeddingsStorageKey,
   mockDashboardDraftStorageKey,
@@ -51,7 +52,7 @@ const MarketingHome = lazy(() => import('./components/MarketingHome'));
 const MarketingEnvelopePreview = lazy(() => import('./components/MarketingEnvelopePreview'));
 const WeddingDesignPreviews = lazy(() => import('./components/WeddingDesignPreviews'));
 
-const templateDemoRoutes: Record<string, { slug: string; inviteCode: string; title: string }> = {
+const templateDemoRoutes: Record<string, { slug: string; inviteCode: string; title: string; sampleSlug?: string }> = {
   'classic-envelope': {
     slug: 'mahesh-neha',
     inviteCode: 'lvpehh',
@@ -63,8 +64,9 @@ const templateDemoRoutes: Record<string, { slug: string; inviteCode: string; tit
     title: 'Scroll Opening Demo',
   },
   'palace-door-opening': {
-    slug: 'john-melissa',
-    inviteCode: '4jz5bt',
+    slug: 'palace-door-demo',
+    inviteCode: 'demo-palace-guest',
+    sampleSlug: 'ali-sara',
     title: 'Palace Door Opening Demo',
   },
 };
@@ -149,7 +151,7 @@ function RedirectToLogin() {
 
 function TemplateDemoRoute({ demoKey }: { demoKey?: string }) {
   const demo = demoKey ? templateDemoRoutes[demoKey] : undefined;
-  const [isLoadingInvite, setIsLoadingInvite] = useState(Boolean(demo && isSupabaseConfigured));
+  const [isLoadingInvite, setIsLoadingInvite] = useState(Boolean(demo && !demo.sampleSlug && isSupabaseConfigured));
   const [supabaseData, setSupabaseData] = useState<{
     data: SampleWeddingData;
     weddingId?: string;
@@ -182,7 +184,7 @@ function TemplateDemoRoute({ demoKey }: { demoKey?: string }) {
     let mounted = true;
 
     const loadInvite = async () => {
-      if (!demo || !isSupabaseConfigured) {
+      if (!demo || demo.sampleSlug || !isSupabaseConfigured) {
         setIsLoadingInvite(false);
         return;
       }
@@ -231,11 +233,27 @@ function TemplateDemoRoute({ demoKey }: { demoKey?: string }) {
     return <AccessMessage title="Loading template demo" message="Please wait while we load this protected preview." />;
   }
 
-  const fallbackData = getWeddingBySlug(demo.slug);
-  // Development fallback data must never bypass Supabase publication/payment
-  // checks in configured environments.
-  const data = supabaseData?.data ?? (!isSupabaseConfigured ? fallbackData : undefined);
-  const guest = supabaseData?.guest ?? (data ? getGuestByInviteCode(data, demo.inviteCode) : undefined);
+  const sample = demo.sampleSlug ? getWeddingBySlug(demo.sampleSlug) : undefined;
+  // The Palace Door catalogue demo uses the bundled example, with a separate
+  // slug and guest identity. It never reads or writes a customer wedding.
+  const sampleGuest: WeddingGuest | undefined = sample && {
+    id: demo.inviteCode,
+    guestName: 'Example family',
+    phone: '',
+    category: 'Demo',
+    inviteCode: demo.inviteCode,
+    invitedCount: 4,
+    invitedEventIds: sample.events.map((event) => event.id),
+    invitedEventCounts: Object.fromEntries(sample.events.map((event) => [event.id, 4])),
+  };
+  const sampleData = sample && sampleGuest ? {
+    ...sample,
+    wedding: { ...sample.wedding, slug: demo.slug, pageTitle: demo.title },
+    rsvp: { ...sample.rsvp, guests: [sampleGuest] },
+  } : undefined;
+  const fallbackData = !isSupabaseConfigured ? getWeddingBySlug(demo.slug) : undefined;
+  const data = sampleData ?? supabaseData?.data ?? fallbackData;
+  const guest = sampleGuest ?? supabaseData?.guest ?? (data ? getGuestByInviteCode(data, demo.inviteCode) : undefined);
   const visibleEvents = supabaseData?.visibleEvents ?? (data && guest ? getEventsForGuest(data, guest) : undefined);
 
   if (!data) {
@@ -519,24 +537,21 @@ function PublicInviteRoute({
   const [supabaseError, setSupabaseError] = useState('');
   const [routeStatus, setRouteStatus] = useState<PublicWeddingRouteStatus>('unknown');
 
-  const savedDraft = window.localStorage.getItem(mockDashboardDraftStorageKey);
-  const savedAdminWeddings = window.localStorage.getItem(mockAdminWeddingsStorageKey);
   let draftWedding: SampleWeddingData | undefined;
   let adminWeddings: SampleWeddingData[] = [];
-
-  if (savedDraft) {
+  if (!isSupabaseConfigured) {
     try {
-      draftWedding = JSON.parse(savedDraft) as SampleWeddingData;
+      const savedDraft = window.localStorage.getItem(mockDashboardDraftStorageKey);
+      draftWedding = savedDraft ? JSON.parse(savedDraft) as SampleWeddingData : undefined;
     } catch {
-      draftWedding = undefined;
+      // Restricted storage must not prevent an invitation from opening.
     }
-  }
-
-  if (savedAdminWeddings) {
     try {
-      adminWeddings = JSON.parse(savedAdminWeddings) as SampleWeddingData[];
+      const savedAdminWeddings = window.localStorage.getItem(mockAdminWeddingsStorageKey);
+      const parsed: unknown = savedAdminWeddings ? JSON.parse(savedAdminWeddings) : [];
+      if (Array.isArray(parsed)) adminWeddings = parsed as SampleWeddingData[];
     } catch {
-      adminWeddings = [];
+      // The bundled sample remains available.
     }
   }
 
@@ -747,7 +762,7 @@ function PublicInviteRoute({
       guest={guest}
       visibleEvents={visibleEvents}
       personalizedInviteMode={Boolean(guest)}
-      requirePersonalizedInvite={!isPersonalizedInvite && !openInviteCode}
+      requirePersonalizedInvite={hasRsvpAccess(data) && !isPersonalizedInvite && !openInviteCode}
       openInvitation={supabaseData?.openInvitation}
     />
   );

@@ -68,6 +68,7 @@ export interface WeddingEvent {
   eventTextPosition?: EventTextPosition;
   eventAnimationKey?: EventAnimationKey;
   eventShowCalendar?: boolean;
+  eventTimeZone?: string;
   eventShowInvitedCount?: boolean;
   guestInvitedCount?: number;
   eventName: string;

@@ -8,7 +8,7 @@ import {
 } from '../data/sampleWeddingData';
 import { getEventVisualByKey, getRecommendedVisualForEvent } from '../data/eventVisuals';
 import { getOptimizedAssetPath, resolveAssetPath } from '../data/assetRegistry';
-import { loadSupabaseWeddingBySlug } from '../lib/supabaseWeddingData';
+import { loadSupabasePersonalizedInvite } from '../lib/supabaseWeddingData';
 import InviteExperience from './InviteExperience';
 import './WeddingDesignPreviews.css';
 
@@ -462,7 +462,7 @@ function LoadedWeddingPreview({ variation }: { variation: VariationDefinition })
   useEffect(() => {
     let mounted = true;
     const fallbackWedding = getFallbackPreviewWedding();
-    loadSupabaseWeddingBySlug(previewSlug, { includeGuests: false })
+    loadSupabasePersonalizedInvite(previewSlug, 'lvpehh')
       .then((result) => {
         if (!mounted) return;
         if (result.wedding) {

@@ -23,6 +23,14 @@
             "destination": "/api/invite-preview?slug=:slug&guestCode=:guestCode"
         },
         {
+            "source": "/:slug/open/:groupCode",
+            "destination": "/api/invite-preview?slug=:slug&groupCode=:groupCode"
+        },
+        {
+            "source": "/:slug([a-z0-9-]+)",
+            "destination": "/api/invite-preview?slug=:slug"
+        },
+        {
             "source": "/(.*)",
             "destination": "/"
         }
