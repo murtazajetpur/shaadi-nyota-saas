@@ -57,12 +57,13 @@ function MessageStatus({ label, records, fallback }: {
 
 export default function DashboardGuestInvitationActions({
   invite, reminder, history, recordIssue, checkingDelivery, historyError,
-  inviteIssue, reminderIssue, inviteUrl, reminderUrl, onCopy, onRecord, onRemove, renderLayout,
+  copyIssue, inviteIssue, reminderIssue, inviteUrl, reminderUrl, onCopy, onRecord, onRemove, renderLayout,
 }: {
   invite?: DashboardWhatsAppInviteStatus;
   reminder?: DashboardWhatsAppInviteStatus;
   history: GuestMessageHistoryEntry[];
   recordIssue: string;
+  copyIssue?: string;
   inviteIssue: string;
   reminderIssue: string;
   inviteUrl: string;
@@ -130,7 +131,7 @@ export default function DashboardGuestInvitationActions({
   const sharing = (
     <div className="guest-invitation-sharing">
       <div className="guest-link-control">
-        <button type="button" className="guest-copy-button" onClick={() => void copyLink()}>
+        <button type="button" className="guest-copy-button" disabled={Boolean(copyIssue)} title={copyIssue || undefined} onClick={() => void copyLink()}>
           <Copy size={14} aria-hidden="true" /> Copy guest personalized link
         </button>
       </div>

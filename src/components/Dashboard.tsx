@@ -236,6 +236,7 @@ const getWeddingContentDraftSignature = (wedding: SampleWeddingData) => JSON.str
         status: '',
         paymentStatus: '',
         updatedAt: '',
+        publishedAt: undefined,
     },
     rsvp: { ...wedding.rsvp, guests: [] },
 }, orderDraftFields);
@@ -890,12 +891,14 @@ const rebaseWeddingDraftOnAuthoritativeState = (
     return {
         wedding: {
             ...rebasedWedding,
+            slug: sourceCopy.wedding.status === 'published' || sourceCopy.wedding.publishedAt ? sourceCopy.wedding.slug : rebasedWedding.slug,
             packageType: sourceCopy.wedding.packageType,
             paymentStatus: sourceCopy.wedding.paymentStatus,
             status: sourceCopy.wedding.status,
             guestRecordLimit: sourceCopy.wedding.guestRecordLimit,
             inviteeLimit: sourceCopy.wedding.inviteeLimit,
             updatedAt: sourceCopy.wedding.updatedAt,
+            publishedAt: sourceCopy.wedding.publishedAt,
         },
         hero: useDraftSection.has('hero') ? draftCopy.hero : sourceCopy.hero,
         music: useDraftSection.has('music') ? draftCopy.music : sourceCopy.music,
@@ -948,12 +951,14 @@ const restoreDashboardDraft = (
         events: mergeDashboardEvents(draft.events, source.events),
         wedding: {
             ...draft.wedding,
+            slug: source.wedding.status === 'published' || source.wedding.publishedAt ? source.wedding.slug : draft.wedding.slug,
             packageType: source.wedding.packageType,
             paymentStatus: source.wedding.paymentStatus,
             status: source.wedding.status,
             guestRecordLimit: source.wedding.guestRecordLimit,
             inviteeLimit: source.wedding.inviteeLimit,
             updatedAt: source.wedding.updatedAt,
+            publishedAt: source.wedding.publishedAt,
         },
         rsvp: {
             ...draft.rsvp,
@@ -1232,6 +1237,8 @@ export default function Dashboard({
     const weddingWebsiteUrl = `${window.location.origin}/${weddingData.wedding.slug}`;
     const websiteActivationState = getWebsiteActivationState(weddingData.wedding);
     const isWeddingWebsiteLive = websiteActivationState === 'live';
+    const websiteAddressLocked = weddingData.wedding.status === 'published' || Boolean(weddingData.wedding.publishedAt);
+    const sharingIssue = isWeddingWebsiteLive ? '' : 'Publish your website before sharing invitations.';
     const paymentWhatsAppContext: PaymentWhatsAppContext = {
         email: user?.email,
         slug: weddingData.wedding.slug,
@@ -3240,6 +3247,7 @@ export default function Dashboard({
     };
 
     const copyGuestInviteLink = async (guest: WeddingGuest) => {
+        if (!isWeddingWebsiteLive || !guest.inviteCode) return false;
         try {
             await window.navigator.clipboard.writeText(getGuestInviteUrl(guest));
             return true;
@@ -3288,7 +3296,7 @@ export default function Dashboard({
         const isSaved = !dirtyGuestIdsRef.current.has(resolveGuestAutosaveId(guest.id))
             && (!supabaseWeddingId || isPersistedGuestMessageId(guest.id));
         const recordIssue = isSaved ? '' : 'Save this guest before recording a send.';
-        const inviteIssue = getGuestInvitationReadiness(guest).message
+        const inviteIssue = sharingIssue || getGuestInvitationReadiness(guest).message
             || (!digits ? 'Add a valid phone number.' : '')
             || (!guest.inviteCode ? 'Save this guest to create their invitation link.' : '');
         const reminderIssue = inviteIssue
@@ -3306,6 +3314,7 @@ export default function Dashboard({
                 recordIssue={recordIssue}
                 checkingDelivery={dashboardWhatsApp.loading || isGuestMessageHistoryLoading}
                 historyError={Boolean(guestMessageHistoryError)}
+                copyIssue={sharingIssue || (!isSaved || !guest.inviteCode ? 'Save this guest before sharing their invitation.' : '')}
                 inviteIssue={inviteIssue}
                 reminderIssue={reminderIssue}
                 inviteUrl={digits && inviteMessage ? getManualWhatsAppUrl(digits, inviteMessage) : ''}
@@ -3395,7 +3404,7 @@ export default function Dashboard({
                 guest.invitedCount,
                 guest.category,
                 guest.inviteCode,
-                getGuestInviteUrl(guest),
+                isWeddingWebsiteLive && guest.inviteCode ? getGuestInviteUrl(guest) : '',
                 ...weddingData.events.map((event) => getGuestCsvEventValue(guest, event)),
             ]);
         });
@@ -4345,9 +4354,9 @@ export default function Dashboard({
                         </div>
                         <section className="link-preview-address" aria-labelledby="link-preview-address-heading">
                             <h3 id="link-preview-address-heading">Website details</h3>
-                            <p>The address is part of every invitation link. Changing it after sharing can break existing links. The page title appears in the browser tab and is used if the card title is blank.</p>
+                            <p>{websiteAddressLocked ? 'Your website address is protected to keep all previously shared invitations working.' : 'Choose your website address before publishing. It will be protected after publication.'} The page title appears in the browser tab and is used if the card title is blank.</p>
                             <div className="form-grid">
-                                <TextField label="Website address" value={weddingData.wedding.slug} error={validation.slug} onChange={(value) => updateWeddingShellField('slug', value.toLowerCase())} />
+                                <TextField label="Website address" value={weddingData.wedding.slug} error={validation.slug} readOnly={websiteAddressLocked} onChange={(value) => updateWeddingShellField('slug', value.toLowerCase())} />
                                 <TextField label="Page title" value={weddingData.wedding.pageTitle} onChange={(value) => updateWeddingShellField('pageTitle', value)} />
                             </div>
                         </section>
@@ -4825,6 +4834,7 @@ export default function Dashboard({
                                 </div>
                             </section>
                         )}
+                        {sharingIssue && <p className="dashboard-note" role="status">{sharingIssue}</p>}
                         {guestMessageHistoryError && (
                             <p className="dashboard-note" role="alert">{guestMessageHistoryError}</p>
                         )}
@@ -5235,6 +5245,7 @@ export default function Dashboard({
                             <OpenInvitationsPanel
                                 weddingId={supabaseWeddingId}
                                 weddingSlug={weddingData.wedding.slug}
+                                sharingIssue={sharingIssue}
                                 events={weddingData.events}
                                 dataClient={authenticatedDataClient ?? undefined}
                             />
@@ -6538,6 +6549,7 @@ function TextField({
     error,
     multiline = false,
     rows = 2,
+    readOnly = false,
     onChange,
 }: {
     label: string;
@@ -6545,15 +6557,16 @@ function TextField({
     error?: string;
     multiline?: boolean;
     rows?: number;
+    readOnly?: boolean;
     onChange: (value: string) => void;
 }) {
     return (
         <label className={`dashboard-field ${error ? 'has-error' : ''}`}>
             <span>{label}</span>
             {multiline ? (
-                <textarea value={value} rows={rows} onChange={(event) => onChange(event.target.value)} />
+                <textarea value={value} rows={rows} readOnly={readOnly} onChange={(event) => onChange(event.target.value)} />
             ) : (
-                <input value={value} onChange={(event) => onChange(event.target.value)} />
+                <input value={value} readOnly={readOnly} onChange={(event) => onChange(event.target.value)} />
             )}
             {error && <em>{error}</em>}
         </label>

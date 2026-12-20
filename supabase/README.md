@@ -22,6 +22,7 @@ The setup order below is for future reproducibility and production-readiness tes
 12. Run `supabase/add_admin_delete_wedding.sql` to enable the Admin Panel permanent-delete action.
 13. Add local env vars
 14. Configure Auth settings, including Confirm Email behavior
+15. Apply `supabase/fix_onboarding_plan_and_rsvp_retries.sql` after the feature migrations and before deploying the corresponding frontend. It protects wedding creation, plan access, previously published addresses, and repeated group RSVP submissions. The unique owner index must be applied to a database without duplicate owners; the migration does not delete or merge existing weddings.
 
 ## 1. Create A Supabase Project
 

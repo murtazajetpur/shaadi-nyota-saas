@@ -20,6 +20,7 @@ import './OpenInvitationsPanel.css';
 interface OpenInvitationsPanelProps {
   weddingId?: string;
   weddingSlug: string;
+  sharingIssue?: string;
   events: WeddingEvent[];
   dataClient?: SupabaseClient;
 }
@@ -58,6 +59,7 @@ const getInvitationStatus = (invitation: OpenInvitation) => {
 export default function OpenInvitationsPanel({
   weddingId,
   weddingSlug,
+  sharingIssue = '',
   events,
   dataClient,
 }: OpenInvitationsPanelProps) {
@@ -167,7 +169,7 @@ export default function OpenInvitationsPanel({
     const refreshed = await refreshInvitations();
     if (refreshed) {
       setDraft(null);
-      setNotice(draft.id ? 'Group link saved.' : 'Group link created. Select Copy link to share it.');
+      setNotice(draft.id ? 'Group link saved.' : sharingIssue ? 'Group link created. You can share it once your website is live.' : 'Group link created. Select Copy link to share it.');
     }
   };
 
@@ -234,6 +236,7 @@ export default function OpenInvitationsPanel({
   };
 
   const copyLink = async (invitation: OpenInvitation) => {
+    if (sharingIssue || getInvitationStatus(invitation) !== 'Active') return;
     const url = `${window.location.origin}/${weddingSlug}/open/${invitation.inviteCode}`;
     try {
       await navigator.clipboard.writeText(url);
@@ -259,6 +262,7 @@ export default function OpenInvitationsPanel({
         <div>
           <h3>One invitation link for a group</h3>
           <p>Share the same link in a group chat. As people RSVP, they’re added to your guest list.</p>
+          {sharingIssue && <p role="status">{sharingIssue}</p>}
           {events.length === 0 && <p>Add an event in Website before creating a group link.</p>}
         </div>
         {!draft && (
@@ -370,7 +374,7 @@ export default function OpenInvitationsPanel({
                   {invitation.responseCount} {invitation.responseCount === 1 ? 'guest entry' : 'guest entries'} · {invitation.registeredPeople} people registered
                 </p>
                 <div className="open-invitation-row-actions">
-                  <button type="button" onClick={() => void copyLink(invitation)}><Copy size={16} aria-hidden="true" />Copy link</button>
+                  <button type="button" disabled={Boolean(sharingIssue) || status !== 'Active'} title={sharingIssue || (status !== 'Active' ? 'Activate this link before sharing.' : undefined)} onClick={() => void copyLink(invitation)}><Copy size={16} aria-hidden="true" />Copy link</button>
                   <button type="button" disabled={busy} onClick={() => startEdit(invitation)}>Edit link</button>
                   <details className="guest-action-menu">
                     <summary aria-label={'Actions for ' + invitation.label}>More</summary>

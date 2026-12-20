@@ -144,6 +144,7 @@ export const buildWeddingShellFromRow = (row: OwnedWeddingRow): SampleWeddingDat
       pageTitle: row.page_title || `${displayName} | Shaadi Nyota`,
       guestRecordLimit: row.guest_record_limit ?? DEFAULT_GUEST_RECORD_LIMIT,
       inviteeLimit: row.invitee_limit ?? DEFAULT_INVITEE_LIMIT,
+      publishedAt: row.published_at ?? undefined,
     },
     couple: {
       ...fallback.couple,
@@ -265,9 +266,7 @@ export const createWeddingShell = async (input: CreateWeddingInput) => {
   if (existing.wedding) return { wedding: existing.wedding, error: null };
   const templateDefaults = getTemplateCreationDefaults(input.themeKey);
 
-  const { data: wedding, error: weddingError } = await supabase
-    .from('weddings')
-    .insert({
+  const weddingValues = {
       owner_id: input.ownerId,
       created_by: input.ownerId,
       bride_name: input.brideName,
@@ -275,31 +274,12 @@ export const createWeddingShell = async (input: CreateWeddingInput) => {
       display_name: input.displayName,
       slug: input.slug,
       package_type: input.packageType,
-      status: 'draft',
-      payment_status: 'unpaid',
       theme_key: templateDefaults.normalizedTemplateKey,
       page_title: input.pageTitle,
-    })
-    .select('id, owner_id, created_by, slug, package_type, status, payment_status, theme_key, page_title, bride_name, groom_name, display_name, guest_record_limit, invitee_limit, published_at')
-    .single();
-
-  if (weddingError || !wedding) {
-    // A response can be lost after the database has created the wedding.
-    const latest = await getOwnedWeddingForUser(input.ownerId);
-    if (latest.wedding) return { wedding: latest.wedding, error: null };
-    return {
-      wedding: null,
-      error: weddingError?.code === '23505'
-        ? 'This website address is already in use. Please choose a different address.'
-        : weddingError?.message ?? 'Unable to create wedding.',
-    };
-  }
+  };
 
   const defaults = sampleWeddingData;
-  const { error: settingsError } = await supabase
-    .from('wedding_settings')
-    .insert({
-      wedding_id: wedding.id,
+  const settingsValues = {
       hero_reveal_style: templateDefaults.hero.revealStyle,
       hero_reveal_cta_text: templateDefaults.hero.revealCtaText,
       hero_scroll_hint_text: templateDefaults.hero.scrollHintText,
@@ -342,12 +322,22 @@ export const createWeddingShell = async (input: CreateWeddingInput) => {
       closing_message: defaults.closing.message,
       closing_carousel_images: templateDefaults.closingImages,
       closing_frame_image_src: defaults.closing.frameImageSrc,
-    });
+  };
+  const { data: wedding, error: weddingError } = await supabase.rpc('create_wedding_shell', {
+    wedding_input: weddingValues,
+    settings_input: settingsValues,
+  });
 
-  if (settingsError) {
-    // The wedding was created. Dashboard settings can be saved on its first
-    // edit, so avoid encouraging the customer to create a second wedding.
-    console.warn('Could not initialize wedding settings', settingsError.message);
+  if (weddingError || !wedding) {
+    // The response may be lost after the transaction commits.
+    const latest = await getOwnedWeddingForUser(input.ownerId);
+    if (latest.wedding) return { wedding: latest.wedding, error: null };
+    return {
+      wedding: null,
+      error: weddingError?.code === '23505'
+        ? 'This website address is already in use. Please choose a different address.'
+        : weddingError?.message ?? 'Unable to create wedding.',
+    };
   }
 
   return {

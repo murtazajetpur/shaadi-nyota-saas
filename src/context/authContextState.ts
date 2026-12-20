@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
+import type { SetupPlan, SetupTheme } from '../lib/setupPlan';
 
 export interface AuthProfile {
   id: string;
@@ -23,7 +24,7 @@ export interface AuthContextValue {
   profileError: string;
   isConfigured: boolean;
   signIn: (email: string, password: string) => Promise<AuthResult>;
-  signUp: (fullName: string, email: string, password: string) => Promise<AuthResult>;
+  signUp: (fullName: string, email: string, password: string, setup?: { plan: SetupPlan | null; theme: SetupTheme | null }) => Promise<AuthResult>;
   requestPasswordReset: (email: string) => Promise<AuthResult>;
   updatePassword: (password: string) => Promise<AuthResult>;
   signOut: () => Promise<AuthResult>;

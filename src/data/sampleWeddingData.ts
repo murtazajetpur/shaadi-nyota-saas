@@ -137,6 +137,7 @@ export interface SampleWeddingData {
     guestRecordLimit: number;
     inviteeLimit: number;
     updatedAt?: string;
+    publishedAt?: string;
   };
   hero: {
     revealStyle: RevealStyle;

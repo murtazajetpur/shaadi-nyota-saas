@@ -503,7 +503,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
 
     const markUnpaid = (record: AdminWeddingRecord) => {
         if (dataSource === 'supabase') {
-            void updateSupabaseWedding(record.id, { payment_status: 'unpaid' } as Partial<SupabaseWeddingRow>);
+            void updateSupabaseWedding(record.id, { payment_status: 'unpaid', status: record.websiteStatus === 'suspended' ? 'suspended' : 'draft' } as Partial<SupabaseWeddingRow>);
             return;
         }
 

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import './AuthPage.css';
-import { readSetupPlan, rememberSetupPlan } from '../lib/setupPlan';
+import { readSetupPlan, rememberSetupPlan, readSetupTheme, rememberSetupTheme, setupQuery, validSetupPlan, validSetupTheme } from '../lib/setupPlan';
 import { useAuth } from '../context/authContextState';
 
 interface AuthPageProps {
@@ -16,15 +16,19 @@ export default function AuthPage({ mode }: AuthPageProps) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const isSignup = mode === 'signup';
-  const planFromLink = new URLSearchParams(window.location.search).get('plan');
-  const requestedPlan = planFromLink ?? readSetupPlan();
-  const planQuery = requestedPlan === 'basic' || requestedPlan === 'rsvp' ? '?plan=' + requestedPlan : '';
+  const searchParams = new URLSearchParams(window.location.search);
+  const planFromLink = validSetupPlan(searchParams.get('plan'));
+  const themeFromLink = validSetupTheme(searchParams.get('theme'));
+  const requestedPlan = planFromLink ?? validSetupPlan(readSetupPlan());
+  const requestedTheme = themeFromLink ?? readSetupTheme();
+  const planQuery = setupQuery(requestedPlan, requestedTheme);
   const createWeddingPath = '/create-wedding' + planQuery;
 
   useEffect(() => {
     document.title = `${isSignup ? 'Sign Up' : 'Login'} | Shaadi Nyota`;
-    if (planFromLink === 'basic' || planFromLink === 'rsvp') rememberSetupPlan(planFromLink);
-  }, [isSignup, planFromLink]);
+    if (planFromLink) rememberSetupPlan(planFromLink);
+    if (themeFromLink) rememberSetupTheme(themeFromLink);
+  }, [isSignup, planFromLink, themeFromLink]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -34,7 +38,7 @@ export default function AuthPage({ mode }: AuthPageProps) {
 
     try {
       const result = isSignup
-        ? await signUp(fullName.trim(), email.trim(), password)
+        ? await signUp(fullName.trim(), email.trim(), password, { plan: requestedPlan, theme: requestedTheme })
         : await signIn(email.trim(), password);
 
       if (result.error) {

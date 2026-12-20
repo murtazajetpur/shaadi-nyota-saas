@@ -42,6 +42,9 @@ const responseStorageKey = (weddingSlug: string, inviteCode: string) =>
 const responseMetadataStorageKey = (weddingSlug: string, inviteCode: string) =>
   `${responseStorageKey(weddingSlug, inviteCode)}:metadata`;
 
+const submissionStorageKey = (weddingSlug: string, inviteCode: string) =>
+  `${responseStorageKey(weddingSlug, inviteCode)}:submission`;
+
 const readStoredSubmission = (weddingSlug: string, inviteCode: string): StoredSubmission => {
   if (typeof window === 'undefined') {
     return { outcome: 'unknown', respondentName: '' };
@@ -104,6 +107,7 @@ export default function OpenInvitationRsvp({
   const [submitErrorDetail, setSubmitErrorDetail] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionInFlight = useRef(false);
+  const submissionKeyRef = useRef('');
   const successRef = useRef<HTMLDivElement>(null);
   const shouldScrollToSuccessRef = useRef(false);
 
@@ -196,9 +200,21 @@ export default function OpenInvitationRsvp({
     setSubmitErrorDetail('');
     let result;
     try {
+      if (!submissionKeyRef.current) {
+        const key = submissionStorageKey(weddingSlug, openInvitation.inviteCode);
+        try {
+          submissionKeyRef.current = window.localStorage.getItem(key) ?? '';
+        } catch { /* Retain the key in memory if storage is blocked. */ }
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(submissionKeyRef.current)) {
+          submissionKeyRef.current = window.crypto.randomUUID();
+        }
+        try { window.localStorage.setItem(key, submissionKeyRef.current); }
+        catch { /* Retain the key in memory for a retry. */ }
+      }
       result = await submitSupabaseOpenInvitationRsvp({
         weddingSlug,
         inviteCode: openInvitation.inviteCode,
+        submissionKey: submissionKeyRef.current,
         respondentName: name,
         respondentPhone,
         partySize: effectivePartySize,

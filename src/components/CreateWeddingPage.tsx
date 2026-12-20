@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import './CreateWeddingPage.css';
-import { readSetupPlan, rememberSetupPlan } from '../lib/setupPlan';
+import { readSetupPlan, rememberSetupPlan, readSetupTheme, rememberSetupTheme, setupQuery, validSetupPlan, validSetupTheme, type SetupTheme } from '../lib/setupPlan';
+import { templatePresets } from '../data/templatePresets';
 import { useAuth } from '../context/authContextState';
 import {
   getPackageDisplayLabel,
@@ -18,14 +19,18 @@ import {
 export default function CreateWeddingPage() {
   const { user, loading, isConfigured } = useAuth();
   const searchParams = new URLSearchParams(window.location.search);
-  const initialPackageType: PackageType = (searchParams.get('plan') ?? readSetupPlan()) === 'rsvp' ? 'rsvp' : 'basic';
+  const initialPackageType = validSetupPlan(searchParams.get('plan')) ?? validSetupPlan(readSetupPlan()) ?? validSetupPlan(user?.user_metadata?.setup_plan) ?? 'basic';
+  const initialTheme = validSetupTheme(searchParams.get('theme')) ?? readSetupTheme() ?? validSetupTheme(user?.user_metadata?.setup_theme) ?? defaultThemeKey;
   const [brideName, setBrideName] = useState('');
   const [groomName, setGroomName] = useState('');
   const [customDisplayName, setDisplayName] = useState('');
   const [customSlug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
   const [displayNameEdited, setDisplayNameEdited] = useState(false);
-  const [packageType, setPackageType] = useState<PackageType>(initialPackageType);
+  const [selectedPackageType, setPackageType] = useState<PackageType | null>(null);
+  const [selectedTheme, setSelectedTheme] = useState<SetupTheme | null>(null);
+  const packageType = selectedPackageType ?? initialPackageType;
+  const theme = selectedTheme ?? initialTheme;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCheckingWedding, setIsCheckingWedding] = useState(isConfigured);
   const [accountChecked, setAccountChecked] = useState(false);
@@ -54,7 +59,9 @@ export default function CreateWeddingPage() {
   useEffect(() => {
     if (!isConfigured || loading) return;
     if (!userId) {
-      window.location.href = '/signup?plan=' + initialPackageType;
+      rememberSetupPlan(initialPackageType);
+      rememberSetupTheme(initialTheme);
+      window.location.href = '/signup' + setupQuery(initialPackageType, initialTheme);
       return;
     }
 
@@ -68,6 +75,7 @@ export default function CreateWeddingPage() {
         if (lookupError) throw new Error(lookupError);
         if (wedding) {
           rememberSetupPlan(null);
+          rememberSetupTheme(null);
           window.location.href = '/dashboard';
           return;
         }
@@ -88,7 +96,7 @@ export default function CreateWeddingPage() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [initialPackageType, isConfigured, loading, userId, accountCheckAttempt]);
+  }, [initialPackageType, initialTheme, isConfigured, loading, userId, accountCheckAttempt]);
 
   const handleSlugChange = (value: string) => {
     setSlugEdited(true);
@@ -105,7 +113,7 @@ export default function CreateWeddingPage() {
       return;
     }
     if (!user) {
-      window.location.href = '/login?plan=' + packageType;
+      window.location.href = '/login' + setupQuery(packageType === 'basic' ? 'basic' : 'rsvp', theme);
       return;
     }
     if (!brideName.trim()) {
@@ -136,7 +144,7 @@ export default function CreateWeddingPage() {
         displayName: displayName.trim() || suggestedDisplayName,
         slug: slug.trim(),
         packageType,
-        themeKey: defaultThemeKey,
+        themeKey: theme,
         pageTitle: `${displayName.trim() || suggestedDisplayName} | Shaadi Nyota`,
       });
       if (result.error) {
@@ -145,6 +153,7 @@ export default function CreateWeddingPage() {
       }
 
       rememberSetupPlan(null);
+      rememberSetupTheme(null);
       window.location.href = '/dashboard';
     } catch {
       setError('Could not create your wedding. Your details are still here. Please try again.');
@@ -221,6 +230,15 @@ export default function CreateWeddingPage() {
             <small id="website-address-help" className="create-wedding-field-help">
               This will be the shareable link for your wedding website.
             </small>
+          </label>
+
+          <label>
+            <span>Invitation style</span>
+            <select value={theme} onChange={(event) => setSelectedTheme(validSetupTheme(event.target.value))}>
+              {Object.values(templatePresets).map((template) => (
+                <option key={template.key} value={template.key}>{template.displayName}</option>
+              ))}
+            </select>
           </label>
 
           <div className="package-selection">

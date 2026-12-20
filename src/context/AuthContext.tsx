@@ -99,7 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const signUp = async (fullName: string, email: string, password: string): Promise<AuthResult> => {
+  const signUp: AuthContextValue['signUp'] = async (fullName, email, password, setup): Promise<AuthResult> => {
     if (!supabase) return { error: 'Supabase is not configured for this environment.' };
 
     try {
@@ -109,6 +109,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         options: {
           data: {
             full_name: fullName,
+            setup_plan: setup?.plan,
+            setup_theme: setup?.theme,
           },
         },
       });

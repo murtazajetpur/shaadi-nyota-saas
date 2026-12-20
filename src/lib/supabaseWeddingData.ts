@@ -67,6 +67,7 @@ export interface PublicOpenInvitation {
 export interface OpenInvitationRsvpInput {
   weddingSlug: string;
   inviteCode: string;
+  submissionKey: string;
   respondentName: string;
   respondentPhone: string;
   partySize: number;
@@ -554,6 +555,7 @@ const mapWeddingBundle = (
       guestRecordLimit: wedding.guest_record_limit ?? DEFAULT_GUEST_RECORD_LIMIT,
       inviteeLimit: wedding.invitee_limit ?? DEFAULT_INVITEE_LIMIT,
       updatedAt: wedding.updated_at ?? undefined,
+      publishedAt: wedding.published_at ?? undefined,
     },
     hero: {
       revealStyle,
@@ -1004,6 +1006,7 @@ export async function submitSupabaseOpenInvitationRsvp(input: OpenInvitationRsvp
       attending_count: response.attendingCount,
     })),
     meal_preference: input.mealPreference || null,
+    submission_key: input.submissionKey,
   });
   if (error) {
     const detail = getSupabaseErrorDetail(error);
