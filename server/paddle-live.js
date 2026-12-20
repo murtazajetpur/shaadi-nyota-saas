@@ -118,7 +118,7 @@ class PaddleRequestError extends Error {
 
 class CatalogPriceError extends Error {
   constructor(amount) {
-    super('The Paddle price must be active, one-time, in INR, and include tax at â‚¹' + (amount / 100).toLocaleString('en-IN') + '.');
+    super('The Paddle price must be active, one-time, in INR, and include tax at ₹' + (amount / 100).toLocaleString('en-IN') + '.');
   }
 }
 

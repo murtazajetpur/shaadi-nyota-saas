@@ -5,7 +5,7 @@ import { getCheckoutState, loadLiveCheckout, onLiveCheckoutEvent, paddleLiveEnab
 
 type CheckoutPhase = 'loading' | 'open' | 'pending' | 'verified' | 'review' | 'closed' | 'unavailable' | 'error';
 const copy: Record<CheckoutPhase, string> = {
-  loading: 'Checking your payment linkâ€¦',
+  loading: 'Checking your payment link…',
   open: 'Complete your payment in the secure checkout.',
   pending: 'Waiting for Paddle to verify your payment.',
   verified: 'Payment verified. Your wedding dashboard is ready.',
@@ -108,7 +108,7 @@ export default function PaddleCheckoutPage() {
           <>
             <p className="auth-copy" role="status">
               {!paddleLiveEnabled ? 'Online checkout is available only to selected test accounts.'
-                : transactionId ? 'Checking your sign-inâ€¦' : 'Open a payment link from your wedding dashboard.'}
+                : transactionId ? 'Checking your sign-in…' : 'Open a payment link from your wedding dashboard.'}
             </p>
             <p className="auth-switch"><a href="/dashboard">Back to wedding dashboard</a></p>
           </>
