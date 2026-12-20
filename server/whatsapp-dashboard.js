@@ -23,7 +23,7 @@ export async function getWeddingAccess(request, config, weddingId) {
   if (error || !user) return null;
 
   const { data: wedding, error: lookupError } = await auth.client.from('weddings')
-    .select('id,owner_id,status,payment_status,package_type,slug,display_name,bride_name,groom_name')
+    .select('id,owner_id,status,payment_status,package_type,slug,display_name,bride_name,groom_name,published_at')
     .eq('id', weddingId).maybeSingle();
   if (lookupError) throw lookupError;
   if (!wedding) return null;

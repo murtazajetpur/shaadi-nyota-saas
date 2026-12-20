@@ -1,0 +1,441 @@
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { Pool } from 'pg';
+import { getWeddingAccess } from './whatsapp-dashboard.js';
+import { json, uuidPattern } from './whatsapp-pilot.js';
+
+const apiBase = 'https://api.paddle.com';
+const checkoutUrl = 'https://www.shaadinyota.com/checkout';
+const source = 'shaadi-nyota-live-v1';
+const pricePattern = /^pri_[a-z0-9]{26}$/;
+const transactionPattern = /^txn_[a-z0-9]{26}$/;
+const eventPattern = /^evt_[a-z0-9]{26}$/;
+const adjustmentPattern = /^adj_[a-z0-9]{26}$/;
+const discountPattern = /^dsc_[a-z0-9]{26}$/;
+const purposes = ['purchase', 'upgrade'];
+const currentStates = ['reserved', 'open', 'processing', 'completed', 'review'];
+const recoverableStates = ['open', 'processing'];
+const paymentEvents = new Set(['transaction.created', 'transaction.paid', 'transaction.completed', 'transaction.canceled', 'transaction.payment_failed']);
+const adjustmentEvents = new Set(['adjustment.created', 'adjustment.updated']);
+const catalogAmounts = { basic: 100000, rsvp: 500000, upgrade: 400000 };
+let pool;
+
+function readDatabaseConfig(env) {
+  if (env.VERCEL_ENV !== 'production') return null;
+  const supabaseUrl = env.VITE_SUPABASE_URL;
+  const projectRef = supabaseUrl?.match(/^https:\/\/([a-z0-9]+)\.supabase\.co\/?$/)?.[1];
+  const anonKey = env.VITE_SUPABASE_ANON_KEY;
+  const dbHost = env.PADDLE_LIVE_DB_POOLER_HOST || env.WHATSAPP_PILOT_DB_POOLER_HOST;
+  const dbCa = env.PADDLE_LIVE_DB_CA_PEM || env.WHATSAPP_PILOT_DB_CA_PEM;
+  const dbPassword = env.PADDLE_LIVE_DB_PASSWORD;
+  if (!projectRef || !anonKey || !dbPassword || !dbCa || !/^[a-z0-9-]+\.pooler\.supabase\.com$/.test(dbHost ?? '')) return null;
+  return { supabaseUrl, projectRef, anonKey, dbHost, dbCa, dbPassword };
+}
+
+export function readLiveWebhookConfig(env) {
+  const database = readDatabaseConfig(env);
+  if (!database || !env.PADDLE_LIVE_WEBHOOK_SECRET) return null;
+  const apiKey = /^pdl_live_/.test(env.PADDLE_LIVE_API_KEY ?? '') ? env.PADDLE_LIVE_API_KEY : undefined;
+  return { ...database, apiKey, webhookSecret: env.PADDLE_LIVE_WEBHOOK_SECRET };
+}
+
+export function readLiveCheckoutConfig(env) {
+  const config = readLiveWebhookConfig(env);
+  const allowed = (env.PADDLE_LIVE_TEST_WEDDING_IDS ?? '').split(',').map(id => id.trim().toLowerCase()).filter(Boolean);
+  const prices = { basic: env.PADDLE_LIVE_BASIC_PRICE_ID, rsvp: env.PADDLE_LIVE_PRO_PRICE_ID, upgrade: env.PADDLE_LIVE_UPGRADE_PRICE_ID };
+  const clientToken = env.PADDLE_LIVE_CLIENT_TOKEN;
+  const zeroCost = env.PADDLE_LIVE_TEST_ZERO_COST ?? 'true';
+  if (!config?.apiKey || env.PADDLE_LIVE_ENABLED !== 'true' || !clientToken?.startsWith('live_')
+    || !allowed.length || allowed.some(id => !uuidPattern.test(id))
+    || !Object.values(prices).every(id => pricePattern.test(id ?? '')) || new Set(Object.values(prices)).size !== 3
+    || !['true', 'false'].includes(zeroCost)) return null;
+  return { ...config, clientToken, prices, weddingIds: new Set(allowed), zeroCost: zeroCost === 'true' };
+}
+
+export function connectLiveLedger(config) {
+  if (!pool) {
+    pool = new Pool({
+      host: config.dbHost, port: 6543, database: 'postgres',
+      user: 'shaadi_paddle_live.' + config.projectRef, password: config.dbPassword,
+      ssl: { rejectUnauthorized: true, ca: config.dbCa },
+      max: 2, connectionTimeoutMillis: 4500, query_timeout: 4500, allowExitOnIdle: true,
+    });
+    pool.on('error', () => console.error('Paddle live payment database connection closed.'));
+  }
+  return createLiveLedger(pool);
+}
+
+export function createLiveLedger(db) {
+  return {
+    async list(weddingId) {
+      const { rows } = await db.query('select * from shaadi_paddle_live.payments where wedding_id=$1 order by created_at desc', [weddingId]);
+      return rows;
+    },
+    async findRequest(requestId) {
+      const { rows } = await db.query('select * from shaadi_paddle_live.payments where request_id=$1', [requestId]);
+      return rows[0];
+    },
+    async findTransaction(transactionId) {
+      const { rows } = await db.query('select * from shaadi_paddle_live.payments where transaction_id=$1', [transactionId]);
+      return rows[0];
+    },
+    async adjustments(weddingId) {
+      const { rows } = await db.query(
+        'select a.transaction_id,a.action,a.status,a.adjustment_type,a.total_minor,a.currency_code,a.occurred_at from shaadi_paddle_live.adjustments a join shaadi_paddle_live.payments p on p.transaction_id=a.transaction_id where p.wedding_id=$1 order by a.occurred_at desc',
+        [weddingId]);
+      return rows;
+    },
+    async reserve(wedding, purpose, price, amount, zeroCost, requestId) {
+      const { rows } = await db.query('select shaadi_paddle_live.reserve_checkout($1,$2,$3,$4,$5,$6,$7,$8) as receipt',
+        [wedding.id, wedding.owner_id, wedding.package_type, purpose, price, amount, zeroCost, requestId]);
+      return rows[0].receipt;
+    },
+    async reject(requestId) {
+      await db.query('select shaadi_paddle_live.reject_creation($1)', [requestId]);
+    },
+    async observe(row, transaction, outcome, event, issue = null) {
+      const total = minorAmount(transaction.details?.totals?.total);
+      const { rows } = await db.query('select shaadi_paddle_live.record_transaction($1,$2,$3,$4,$5,$6,$7,$8,$9) as receipt',
+        [row.request_id, transaction.id, outcome, total, transaction.invoice_number || null,
+          timestamp(event?.occurred_at ?? transaction.updated_at), event?.event_id ?? null, event?.event_type ?? null, issue]);
+      return rows[0].receipt;
+    },
+    async adjustment(event) {
+      const data = event.data;
+      const { rows } = await db.query('select shaadi_paddle_live.record_adjustment($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as recorded',
+        [data.id, data.transaction_id, data.action, data.status, data.type ?? null,
+          minorAmount(data.totals?.total), data.currency_code ?? null, event.event_id, event.event_type, timestamp(event.occurred_at)]);
+      return rows[0].recorded;
+    },
+  };
+}
+
+class PaddleRequestError extends Error {
+  constructor(status) {
+    super('Paddle live API request failed');
+    this.status = status;
+  }
+}
+
+class CatalogPriceError extends Error {
+  constructor(amount) {
+    super('The Paddle price must be active, one-time, in INR, and include tax at â‚¹' + (amount / 100).toLocaleString('en-IN') + '.');
+  }
+}
+
+export async function paddleRequest(config, path, body) {
+  const response = await fetch(apiBase + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + config.apiKey, 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(8000),
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!response.ok) throw new PaddleRequestError(response.status);
+  return (await response.json()).data;
+}
+
+function minorAmount(value) {
+  if (typeof value !== 'string' || !/^\d{1,9}$/.test(value)) return null;
+  return Number(value);
+}
+
+function timestamp(value) {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : new Date().toISOString();
+}
+
+export function validCatalogPrice(price, expectedId, amount) {
+  return price?.id === expectedId && price.status === 'active'
+    && price.billing_cycle === null && price.tax_mode === 'internal'
+    && price.unit_price?.currency_code === 'INR' && minorAmount(price.unit_price?.amount) === amount
+    && !(price.unit_price_overrides ?? []).some(override =>
+      override.unit_price?.currency_code !== 'INR' || minorAmount(override.unit_price?.amount) !== amount);
+}
+
+function isEligible(wedding, purpose) {
+  if (!wedding.owner_id) return false;
+  if (purpose === 'purchase') return wedding.status === 'draft' && wedding.payment_status === 'unpaid'
+    && ['basic', 'rsvp'].includes(wedding.package_type);
+  return wedding.status === 'published' && wedding.payment_status === 'paid' && wedding.package_type === 'basic';
+}
+
+function rowStillEligible(row, wedding) {
+  return row.owner_id === wedding.owner_id && row.original_plan === wedding.package_type && isEligible(wedding, row.purpose);
+}
+
+function currentPayment(rows, purpose) {
+  const matches = rows.filter(row => row.purpose === purpose);
+  return matches.find(row => row.state === 'review') ?? matches.find(row => currentStates.includes(row.state)) ?? matches[0];
+}
+
+function associationMatches(row, transaction) {
+  return transactionPattern.test(transaction.id ?? '')
+    && (!row.transaction_id || row.transaction_id === transaction.id)
+    && transaction.custom_data?.source === source
+    && transaction.custom_data?.wedding_id === row.wedding_id
+    && transaction.custom_data?.request_id === row.request_id
+    && transaction.custom_data?.purpose === row.purpose;
+}
+
+function transactionMatches(row, transaction) {
+  const item = transaction.items?.[0];
+  return associationMatches(row, transaction)
+    && transaction.currency_code === 'INR'
+    && transaction.collection_mode === 'automatic'
+    && !transaction.subscription_id
+    && transaction.items?.length === 1
+    && item?.quantity === 1 && item.price?.id === row.price_id
+    && item.price?.billing_cycle === null;
+}
+
+export function completedPaymentMatches(row, transaction) {
+  const expected = row.zero_cost_test ? 0 : row.catalog_amount;
+  const totals = transaction.details?.totals;
+  return transactionMatches(row, transaction)
+    && transaction.status === 'completed'
+    && (row.zero_cost_test ? discountPattern.test(transaction.discount_id ?? '') : transaction.discount_id == null)
+    && totals?.currency_code === 'INR'
+    && minorAmount(totals.total) === expected
+    && minorAmount(totals.grand_total) === expected
+    && minorAmount(totals.balance) === 0
+    && (row.zero_cost_test || transaction.payments?.some(attempt => attempt.status === 'captured'));
+}
+
+async function observeTransaction(ledger, row, transaction, event = null) {
+  if (!transactionMatches(row, transaction)) {
+    // Only the reserved transaction is allowed to affect the payment record.
+    // An unexpected ID or metadata cannot replace an existing association.
+    if (associationMatches(row, transaction) && transaction.status === 'completed') {
+      return ledger.observe(row, transaction, 'review', event, 'transaction_mismatch');
+    }
+    throw new Error('Paddle transaction did not match its reserved checkout');
+  }
+  if (transaction.status === 'completed') {
+    return completedPaymentMatches(row, transaction)
+      ? ledger.observe(row, transaction, 'completed', event)
+      : ledger.observe(row, transaction, 'review', event, 'payment_details_mismatch');
+  }
+  if (transaction.status === 'canceled') return ledger.observe(row, transaction, 'canceled', event);
+  if (transaction.status === 'paid') return ledger.observe(row, transaction, 'processing', event);
+  if (['draft','ready','past_due'].includes(transaction.status)) return ledger.observe(row, transaction, 'open', event);
+  return ledger.observe(row, transaction, 'review', event, 'unexpected_transaction_state');
+}
+
+function viewPayment(row, wedding, purpose, config, adjustments) {
+  const eligible = isEligible(wedding, purpose);
+  if (!row || ['failed','canceled'].includes(row.state)) {
+    if (!eligible) return null;
+    const catalog = purpose === 'upgrade' ? 'upgrade' : wedding.package_type;
+    return { purpose, state: 'available', amount: catalogAmounts[catalog], zeroCost: config.zeroCost };
+  }
+  const history = adjustments.filter(adjustment => adjustment.transaction_id === row.transaction_id);
+  const common = {
+    purpose, amount: row.catalog_amount, zeroCost: row.zero_cost_test,
+    transactionId: row.transaction_id ?? undefined, paidAmount: row.paid_amount ?? undefined,
+    invoiceNumber: row.invoice_number ?? undefined, completedAt: row.completed_at ?? undefined,
+    adjustments: history,
+  };
+  if (row.state === 'completed') return { ...common, state: 'verified' };
+  if (row.state === 'review' || !rowStillEligible(row, wedding)) return { ...common, state: 'review' };
+  if (row.state === 'open' && row.transaction_id) return { ...common, state: 'open' };
+  return { ...common, state: 'pending' };
+}
+
+function dashboardPath(access) {
+  return access.operatorId === access.wedding.owner_id ? '/dashboard' : '/admin/weddings/' + access.wedding.id;
+}
+
+function controls(wedding) {
+  return {
+    packageType: wedding.package_type,
+    paymentStatus: wedding.payment_status,
+    status: wedding.status,
+    publishedAt: wedding.published_at ?? null,
+    slug: wedding.slug,
+  };
+}
+
+async function reconcile(ledger, config, paddle, row) {
+  if (!row?.transaction_id || !recoverableStates.includes(row.state)) return row;
+  return observeTransaction(ledger, row, await paddle(config, '/transactions/' + row.transaction_id));
+}
+
+async function createOrResume(ledger, config, paddle, wedding, purpose, previous) {
+  if (previous && currentStates.includes(previous.state)) return previous;
+  if (!isEligible(wedding, purpose)) return previous;
+  const choice = purpose === 'upgrade' ? 'upgrade' : wedding.package_type;
+  const priceId = config.prices[choice];
+  const amount = catalogAmounts[choice];
+  // Check the exact catalog item and tax treatment before the user sees checkout.
+  const price = await paddle(config, '/prices/' + priceId);
+  if (!validCatalogPrice(price, priceId, amount)) {
+    throw new CatalogPriceError(amount);
+  }
+  const requestId = randomUUID();
+  const row = await ledger.reserve(wedding, purpose, priceId, amount, config.zeroCost, requestId);
+  if (row.request_id !== requestId) return row;
+  let transaction;
+  try {
+    transaction = await paddle(config, '/transactions', {
+      collection_mode: 'automatic',
+      currency_code: 'INR',
+      items: [{ price_id: priceId, quantity: 1 }],
+      custom_data: { source, wedding_id: wedding.id, request_id: requestId, purpose },
+      checkout: { url: checkoutUrl },
+      // A non-catalog discount belongs to this one authorized test transaction.
+      ...(config.zeroCost ? { discount: { description: 'Shaadi Nyota restricted live checkout test', type: 'percentage', amount: '100', recur: false } } : {}),
+    });
+  } catch (error) {
+    // A network timeout or server error is ambiguous. A signed transaction.created
+    // notification can recover the reservation; creating another could double-charge.
+    if (error instanceof PaddleRequestError && [400,401,403,404,422,429].includes(error.status)) {
+      await ledger.reject(requestId);
+    }
+    throw error;
+  }
+  return observeTransaction(ledger, row, transaction);
+}
+
+export function makeLiveCheckoutHandler({
+  getConfig = () => readLiveCheckoutConfig(process.env),
+  getLedger = connectLiveLedger,
+  getAccess = getWeddingAccess,
+  paddle = paddleRequest,
+} = {}) {
+  return async request => {
+    const config = getConfig();
+    if (!config) return json({ error: 'Online checkout is unavailable.' }, 404);
+    if (!['GET','POST'].includes(request.method)) return json({ error: 'Method not allowed.' }, 405);
+    const query = new URL(request.url).searchParams;
+    const requestedWedding = query.get('weddingId')?.toLowerCase();
+    const transactionId = query.get('transactionId');
+    if ((requestedWedding && transactionId) || (!requestedWedding && !transactionId)
+      || (requestedWedding && !config.weddingIds.has(requestedWedding))
+      || (transactionId && (!transactionPattern.test(transactionId) || request.method !== 'GET'))
+      || !request.headers.get('authorization')?.match(/^Bearer \S+$/i)) {
+      return json({ error: 'Online checkout is unavailable.' }, 404);
+    }
+    try {
+      const ledger = getLedger(config);
+      const linked = transactionId ? await ledger.findTransaction(transactionId) : null;
+      if (transactionId && !linked) return json({ error: 'Checkout link unavailable.' }, 404);
+      const weddingId = requestedWedding || linked.wedding_id;
+      if (!config.weddingIds.has(weddingId)) return json({ error: 'Online checkout is unavailable.' }, 404);
+      let access = await getAccess(request, config, weddingId);
+      if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
+      if (linked) {
+        const row = await reconcile(ledger, config, paddle, linked);
+        // A payment may have completed while the user was redirected by their bank.
+        access = await getAccess(request, config, weddingId);
+        if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
+        const payment = viewPayment(row, access.wedding, row.purpose, config, await ledger.adjustments(weddingId));
+        if (!payment) return json({ error: 'Checkout link unavailable.' }, 404);
+        return json({
+          payment, dashboardPath: dashboardPath(access), wedding: controls(access.wedding),
+          ...(payment.state === 'open' ? { clientToken: config.clientToken } : {}),
+        });
+      }
+
+      const rows = await ledger.list(weddingId);
+      let purchase = await reconcile(ledger, config, paddle, currentPayment(rows, 'purchase'));
+      let upgrade = await reconcile(ledger, config, paddle, currentPayment(rows, 'upgrade'));
+      if (purchase?.state === 'completed' || upgrade?.state === 'completed') {
+        access = await getAccess(request, config, weddingId);
+        if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
+      }
+      let checkoutPath;
+      if (request.method === 'POST') {
+        const body = await request.json().catch(() => null);
+        if (!purposes.includes(body?.purpose)) return json({ error: 'Select a valid payment option.' }, 400);
+        const kind = body.purpose;
+        if (kind === 'upgrade' && purchase?.state === 'review') {
+          return json({ error: 'The original payment needs review before an upgrade.' }, 409);
+        }
+        const previous = kind === 'purchase' ? purchase : upgrade;
+        if (!isEligible(access.wedding, kind)) return json({ error: 'This wedding is no longer eligible for checkout.' }, 409);
+        const next = await createOrResume(ledger, config, paddle, access.wedding, kind, previous);
+        if (kind === 'purchase') purchase = next; else upgrade = next;
+        if (next?.state === 'completed') {
+          access = await getAccess(request, config, weddingId);
+          if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
+        }
+        if (next?.state === 'open' && next.transaction_id && rowStillEligible(next, access.wedding)) {
+          checkoutPath = '/checkout?' + new URLSearchParams({ _ptxn: next.transaction_id });
+        }
+      }
+      const adjustments = await ledger.adjustments(weddingId);
+      return json({
+        purchase: viewPayment(purchase, access.wedding, 'purchase', config, adjustments),
+        upgrade: purchase?.state === 'review' && !upgrade ? null : viewPayment(upgrade, access.wedding, 'upgrade', config, adjustments),
+        wedding: controls(access.wedding), dashboardPath: dashboardPath(access), checkoutPath,
+      });
+    } catch (error) {
+      console.error('Paddle live checkout action failed:', error instanceof Error ? error.name : 'unknown');
+      if (error instanceof CatalogPriceError) return json({ error: error.message }, 409);
+      return json({ error: 'Could not verify the online payment. Check the payment status before retrying.' }, 503);
+    }
+  };
+}
+
+export function hasValidPaddleSignature(raw, header, secret, now = Date.now()) {
+  const parts = (header ?? '').split(';').map(part => part.trim());
+  const ts = parts.find(part => part.startsWith('ts='))?.slice(3);
+  if (!/^\d{1,12}$/.test(ts ?? '') || Math.abs(now / 1000 - Number(ts)) > 60 || !secret) return false;
+  const hmac = createHmac('sha256', secret).update(ts + ':').update(raw).digest();
+  return parts.some(part => /^h1=[a-f0-9]{64}$/i.test(part)
+    && timingSafeEqual(hmac, Buffer.from(part.slice(3), 'hex')));
+}
+
+export function makeLiveWebhook({
+  getConfig = () => readLiveWebhookConfig(process.env),
+  getLedger = connectLiveLedger,
+  paddle = paddleRequest,
+  now = Date.now,
+} = {}) {
+  return async request => {
+    if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
+    const config = getConfig();
+    if (!config) return json({ error: 'Webhook is unavailable.' }, 503);
+    const raw = Buffer.from(await request.arrayBuffer());
+    if (raw.length > 1024 * 1024) return json({ error: 'Payload too large.' }, 413);
+    if (!hasValidPaddleSignature(raw, request.headers.get('paddle-signature'), config.webhookSecret, now())) {
+      return json({ error: 'Invalid signature.' }, 403);
+    }
+    let event;
+    try { event = JSON.parse(raw.toString('utf8')); }
+    catch { return json({ error: 'Invalid request.' }, 400); }
+    if (!eventPattern.test(event?.event_id ?? '') || !Number.isFinite(Date.parse(event?.occurred_at))) {
+      return json({ error: 'Invalid event.' }, 400);
+    }
+
+    try {
+      if (paymentEvents.has(event.event_type)) {
+        const transaction = event.data;
+        if (transaction?.custom_data?.source !== source) return json({ received: true });
+        const requestId = transaction.custom_data.request_id;
+        if (!uuidPattern.test(requestId ?? '') || !transactionPattern.test(transaction.id ?? '')) return json({ error: 'Invalid transaction.' }, 400);
+        const ledger = getLedger(config);
+        const row = await ledger.findRequest(requestId);
+        if (!row) return json({ error: 'Payment reservation not available.' }, 503);
+        await observeTransaction(ledger, row, transaction, event);
+      } else if (adjustmentEvents.has(event.event_type)) {
+        const data = event.data;
+        if (!adjustmentPattern.test(data?.id ?? '') || !transactionPattern.test(data?.transaction_id ?? '')
+          || typeof data.action !== 'string' || typeof data.status !== 'string') return json({ error: 'Invalid adjustment.' }, 400);
+        const ledger = getLedger(config);
+        let row = await ledger.findTransaction(data.transaction_id);
+        if (!row && config.apiKey) {
+          const transaction = await paddle(config, '/transactions/' + data.transaction_id);
+          if (transaction.custom_data?.source === source) {
+            row = await ledger.findRequest(transaction.custom_data.request_id);
+            if (!row) return json({ error: 'Payment reservation not available.' }, 503);
+            row = await observeTransaction(ledger, row, transaction);
+          }
+        }
+        if (row) await ledger.adjustment(event);
+      }
+      return json({ received: true });
+    } catch (error) {
+      console.error('Paddle live webhook processing failed:', error instanceof Error ? error.name : 'unknown');
+      return json({ error: 'Unable to record event. Retry delivery.' }, 503);
+    }
+  };
+}

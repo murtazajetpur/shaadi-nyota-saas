@@ -23,6 +23,15 @@ The setup order below is for future reproducibility and production-readiness tes
 13. Add local env vars
 14. Configure Auth settings, including Confirm Email behavior
 15. Apply `supabase/fix_onboarding_plan_and_rsvp_retries.sql` after the feature migrations and before deploying the corresponding frontend. It protects wedding creation, plan access, previously published addresses, and repeated group RSVP submissions. The unique owner index must be applied to a database without duplicate owners; the migration does not delete or merge existing weddings.
+16. For the restricted production Paddle checkout, apply `supabase/add_paddle_live_payments.sql` after the onboarding migration. The migration creates a private receipt ledger and a dedicated database role with no direct wedding-write permission. Set a secure password and enable login for `shaadi_paddle_live` using the database's password management workflow. The role's payment functions record provider confirmation and change the wedding entitlement in a single transaction.
+
+### Paddle production test accounts
+
+Configure the Production values in `.env.example` through Vercel. Both the frontend and server enable flags must be true, and the comma-separated `PADDLE_LIVE_TEST_WEDDING_IDS` list must contain only the designated test weddings. The server requires an exact authorized wedding match regardless of the frontend flag. The three prices must be active one-time INR prices with tax included (₹1,000 Basic, ₹5,000 Pro, ₹4,000 Basic-to-Pro upgrade).
+
+Use `https://www.shaadinyota.com/checkout` as Paddle's default payment link and `https://www.shaadinyota.com/api/paddle-webhook` as the live notification URL. Subscribe to transaction.created, transaction.paid, transaction.completed, transaction.canceled, transaction.payment_failed, adjustment.created, and adjustment.updated. Use the signing secret from that live destination.
+
+`PADDLE_LIVE_TEST_ZERO_COST=true` applies a private, transaction-specific 100% test discount. Set it to false only when a real INR payment is intentionally being tested. Disabling checkout prevents new requests while the signed webhook remains able to reconcile already-created payments. Refunds and disputes are recorded for administrator review. Keep sandbox and live receipts separate.
 
 ## 1. Create A Supabase Project
 

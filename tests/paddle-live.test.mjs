@@ -1,0 +1,275 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID, createHmac } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { Pool } from 'pg';
+import {
+  makeLiveCheckoutHandler, makeLiveWebhook, readLiveCheckoutConfig, readLiveWebhookConfig,
+  createLiveLedger, hasValidPaddleSignature, validCatalogPrice, completedPaymentMatches,
+} from '../server/paddle-live.js';
+
+const port = Number(process.env.PADDLE_LIVE_TEST_PG_PORT);
+const sql = name => readFile(new URL('../supabase/' + name, import.meta.url), 'utf8');
+const id = prefix => prefix + randomUUID().replaceAll('-', '').slice(0, 26);
+const basicPrice = id('pri_'), proPrice = id('pri_'), upgradePrice = id('pri_');
+const secret = 'test-signing-secret';
+const env = {
+  VERCEL_ENV: 'production', PADDLE_LIVE_ENABLED: 'true',
+  PADDLE_LIVE_TEST_WEDDING_IDS: randomUUID(),
+  PADDLE_LIVE_API_KEY: 'pdl_live_apikey_test',
+  PADDLE_LIVE_CLIENT_TOKEN: 'live_test',
+  PADDLE_LIVE_BASIC_PRICE_ID: basicPrice, PADDLE_LIVE_PRO_PRICE_ID: proPrice,
+  PADDLE_LIVE_UPGRADE_PRICE_ID: upgradePrice, PADDLE_LIVE_WEBHOOK_SECRET: secret,
+  PADDLE_LIVE_DB_PASSWORD: 'test', PADDLE_LIVE_DB_CA_PEM: 'test',
+  PADDLE_LIVE_DB_POOLER_HOST: 'aws-1-ap-south-1.pooler.supabase.com',
+  VITE_SUPABASE_URL: 'https://testproject.supabase.co', VITE_SUPABASE_ANON_KEY: 'test',
+};
+const sign = (payload, time = Date.now()) => {
+  const ts = String(Math.floor(time / 1000));
+  const raw = JSON.stringify(payload);
+  const signature = 'ts=' + ts + ';h1=' + createHmac('sha256', secret).update(ts + ':' + raw).digest('hex');
+  return { raw, signature };
+};
+const makeEvent = (event_type, data, date = new Date()) => ({ event_id: id('evt_'), event_type, occurred_at: date.toISOString(), data });
+const price = (priceId, amount) => ({
+  id: priceId, status: 'active', billing_cycle: null, tax_mode: 'internal',
+  unit_price: { currency_code: 'INR', amount: String(amount) }, unit_price_overrides: [],
+});
+
+test('live checkout requires production, separate live secrets and explicit test wedding IDs; webhook remains available if checkout is stopped', () => {
+  assert.equal(readLiveCheckoutConfig(env).zeroCost, true);
+  assert.equal(readLiveCheckoutConfig({ ...env, PADDLE_LIVE_TEST_ZERO_COST: 'false' }).zeroCost, false);
+  for (const overrides of [
+    { VERCEL_ENV: 'preview' }, { PADDLE_LIVE_ENABLED: 'false' }, { PADDLE_LIVE_TEST_WEDDING_IDS: '' },
+    { PADDLE_LIVE_TEST_WEDDING_IDS: 'all' }, { PADDLE_LIVE_API_KEY: 'pdl_sdbx_apikey_example' },
+    { PADDLE_LIVE_CLIENT_TOKEN: 'test_example' }, { PADDLE_LIVE_WEBHOOK_SECRET: '' },
+    { PADDLE_LIVE_DB_CA_PEM: '' }, { PADDLE_LIVE_UPGRADE_PRICE_ID: proPrice },
+  ]) assert.equal(readLiveCheckoutConfig({ ...env, ...overrides }), null);
+  assert.ok(readLiveWebhookConfig({ ...env, PADDLE_LIVE_ENABLED: 'false', PADDLE_LIVE_TEST_WEDDING_IDS: '', PADDLE_LIVE_API_KEY: '' }));
+  assert.equal(readLiveWebhookConfig({ ...env, VERCEL_ENV: 'preview' }), null);
+  assert.equal(validCatalogPrice(price(basicPrice,100000),basicPrice,100000),true);
+  assert.equal(validCatalogPrice({...price(basicPrice,100000),tax_mode:'external'},basicPrice,100000),false);
+  assert.equal(validCatalogPrice(price(basicPrice,500000),basicPrice,100000),false);
+  const event = makeEvent('transaction.completed', { id: id('txn_') });
+  const {raw,signature} = sign(event);
+  assert.equal(hasValidPaddleSignature(Buffer.from(raw),signature,secret),true);
+  assert.equal(hasValidPaddleSignature(Buffer.from(raw+' '),signature,secret),false);
+  assert.equal(hasValidPaddleSignature(Buffer.from(raw),signature,secret,Date.now()+120000),false);
+});
+
+test('private payment ledger and signed live payment flow fulfill only the reserved wedding, once, including upgrades, retries, failures and adjustments', {
+  skip: !port && 'Use a disposable PostgreSQL cluster via PADDLE_LIVE_TEST_PG_PORT',
+}, async () => {
+  const pool = new Pool({ host:'127.0.0.1',port,user:'postgres',database:'postgres',max:8 });
+  const db = await pool.connect();
+  const dedicated = { query: async (text,params) => {
+    const conn=await pool.connect();
+    try { await conn.query('set role shaadi_paddle_live'); return await conn.query(text,params); }
+    finally { await conn.query('reset role'); conn.release(); }
+  }};
+  const ledger=createLiveLedger(dedicated);
+  const config = {...readLiveCheckoutConfig(env),weddingIds:new Set()};
+  const mockTransactions=new Map();
+  const catalog=new Map([[basicPrice,price(basicPrice,100000)],[proPrice,price(proPrice,500000)],[upgradePrice,price(upgradePrice,400000)]]);
+  let calls=0, interrupt=false;
+  const paddle=async (_config,path,body) => {
+    if (path.startsWith('/prices/')) return catalog.get(path.split('/').pop());
+    if (path.startsWith('/transactions/')) return mockTransactions.get(path.split('/').pop());
+    assert.equal(path,'/transactions');
+    calls++;
+    const selected=catalog.get(body.items[0].price_id);
+    const transaction={
+      id:id('txn_'), status:'draft', currency_code:'INR', collection_mode:'automatic', subscription_id:null,
+      custom_data:body.custom_data, items:[{quantity:1,price:selected}], discount_id:body.discount ? id('dsc_') : null,
+      details:{totals:{currency_code:'INR',total:body.discount?'0':selected.unit_price.amount,grand_total:body.discount?'0':selected.unit_price.amount,balance:'0'}},
+      payments:[], updated_at:new Date().toISOString(),
+    };
+    mockTransactions.set(transaction.id,transaction);
+    if (interrupt) { interrupt=false; throw new Error('Ambiguous network response'); }
+    return transaction;
+  };
+  const getAccess=async (request,_config,weddingId)=>{
+    const userId=request.headers.get('authorization')?.slice(7);
+    const {rows:[wedding]}=await db.query('select * from public.weddings where id=$1',[weddingId]);
+    if (!wedding || userId!==wedding.owner_id && userId!=='admin') return null;
+    return { wedding, operatorId:userId };
+  };
+  const handler=makeLiveCheckoutHandler({getConfig:()=>config,getLedger:()=>ledger,getAccess,paddle});
+  const webhook=makeLiveWebhook({getConfig:()=>({webhookSecret:secret,apiKey:'live_test'}),getLedger:()=>ledger,paddle});
+  const request=(weddingId,owner,purpose) => handler(new Request('https://test.invalid/api/paddle-live?weddingId='+weddingId,{
+    method:purpose?'POST':'GET',headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json'},
+    ...(purpose?{body:JSON.stringify({purpose})}:{}),
+  }));
+  const checkout=(transactionId,owner)=>handler(new Request('https://test.invalid/api/paddle-live?transactionId='+transactionId,{headers:{Authorization:'Bearer '+owner}}));
+  const deliver=async (event,valid=true)=>{
+    const {raw,signature}=sign(event);
+    return webhook(new Request('https://test.invalid/api/paddle-webhook',{
+      method:'POST',body:raw,headers:{'Paddle-Signature':valid?signature:'invalid'},
+    }));
+  };
+  const complete = (txn) => {
+    txn.status='completed'; txn.updated_at=new Date().toISOString();
+    txn.invoice_number='test-invoice';
+    if(!txn.discount_id) txn.payments=[{status:'captured',method_details:{type:'upi'}}];
+    return makeEvent('transaction.completed',txn);
+  };
+  const weddingRow=async weddingId=>(await db.query('select * from public.weddings where id=$1',[weddingId])).rows[0];
+  const createWedding=async (plan,status='draft',payment='unpaid',allowed=true)=>{
+    const owner=randomUUID();
+    await db.query('insert into auth.users(id) values($1)',[owner]);
+    const wedding=(await db.query(
+      'insert into public.weddings(owner_id,created_by,slug,package_type,status,payment_status,theme_key) values($1,$1,$2,$3,$4,$5,$6) returning id',
+      [owner,'audit-'+randomUUID(),plan,status,payment,'test'])).rows[0].id;
+    if(allowed) config.weddingIds.add(wedding);
+    return {id:wedding,owner};
+  };
+  const asCouple=async(user,fn)=>{
+    const conn=await pool.connect();
+    try{
+      await conn.query("select set_config('audit.user_id',$1,false)",[user]); await conn.query('set role authenticated');
+      return await fn(conn);
+    }finally{await conn.query('reset role');await conn.query("select set_config('audit.user_id','',false)");conn.release();}
+  };
+  try {
+    await db.query("create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls; create schema auth; create schema extensions; create extension pgcrypto with schema extensions; create table auth.users(id uuid primary key, raw_user_meta_data jsonb default '{}'::jsonb); create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('audit.user_id',true),'')::uuid $$; create function auth.role() returns text language sql stable as $$ select current_user::text $$; grant usage on schema auth to anon,authenticated;");
+    for(const file of ['schema.sql','rls_policies.sql','fix_guest_save_conflict_retry_storm.sql','fix_invitation_event_privacy_and_calendar.sql','fix_payment_verification_race.sql','upsert_open_invitation_rsvp.sql','fix_onboarding_plan_and_rsvp_retries.sql']) await db.query(await sql(file));
+    await db.query("insert into public.themes(theme_key,display_name) values('test','Audit')");
+    const manual=await createWedding('rsvp','published','paid',false);
+    const manualDraft=await createWedding('basic','draft','unpaid',false);
+    const basic=await createWedding('basic');
+    const pro=await createWedding('rsvp');
+    const wrong=await createWedding('basic');
+    const interrupted=await createWedding('rsvp');
+    const conflict=await createWedding('basic');
+    const manualSnapshot=await weddingRow(manual.id);
+    const migration=await sql('add_paddle_live_payments.sql');
+    await db.query(migration);await db.query(migration);
+    assert.deepEqual(await weddingRow(manual.id),manualSnapshot);
+    assert.equal((await db.query("select has_table_privilege('shaadi_paddle_live','public.weddings','UPDATE') as allowed")).rows[0].allowed,false);
+    assert.equal((await db.query("select has_schema_privilege('authenticated','shaadi_paddle_live','USAGE') as allowed")).rows[0].allowed,false);
+    assert.equal((await db.query("select has_function_privilege('authenticated','shaadi_paddle_live.record_transaction(uuid,text,text,integer,text,timestamptz,text,text,text)','EXECUTE') as allowed")).rows[0].allowed,false);
+
+    assert.equal((await request(manual.id,manual.owner,'purchase')).status,404);
+    assert.equal((await request(manualDraft.id,manualDraft.owner,'purchase')).status,404);
+    const manualRequest=await asCouple(manualDraft.owner,conn=>conn.query('select public.request_payment_verification($1) result',[manualDraft.id]));
+    assert.equal(manualRequest.rows[0].result.payment_status,'manual_pending');
+    assert.equal((await ledger.list(manualDraft.id)).length,0);
+    assert.equal((await request(basic.id,pro.owner,'purchase')).status,403);
+    assert.equal(calls,0);
+    assert.equal((await request(basic.id,basic.owner)).status,200);
+    const both=await Promise.all([request(basic.id,basic.owner,'purchase'),request(basic.id,basic.owner,'purchase')]);
+    assert.equal(calls,1);
+    const bodies=await Promise.all(both.map(response=>response.json()));
+    assert.ok(bodies.some(body=>body.checkoutPath?.startsWith('/checkout?_ptxn=txn_')));
+    const [basicReceipt]=await ledger.list(basic.id);
+    const basicTxn=mockTransactions.get(basicReceipt.transaction_id);
+    assert.ok(basicTxn?.discount_id);
+    assert.equal((await checkout(basicTxn.id,pro.owner)).status,403);
+    assert.equal((await checkout(basicTxn.id,basic.owner)).status,200);
+    await assert.rejects(asCouple(basic.owner,conn=>conn.query('select public.request_payment_verification($1)',[basic.id])),{code:'42501'});
+    const basicDone=complete(basicTxn);
+    assert.equal((await deliver(basicDone,false)).status,403);
+    assert.equal((await weddingRow(basic.id)).payment_status,'unpaid');
+    assert.equal((await deliver(basicDone)).status,200);
+    assert.equal((await deliver(basicDone)).status,200);
+    assert.equal((await weddingRow(basic.id)).status,'published');
+    assert.equal((await weddingRow(basic.id)).payment_status,'paid');
+    assert.equal((await ledger.list(basic.id))[0].paid_amount,0);
+    assert.equal((await request(basic.id,basic.owner,'purchase')).status,409);
+    const basicState=await (await request(basic.id,basic.owner)).json();
+    assert.equal(basicState.purchase.state,'verified');
+    assert.equal(basicState.upgrade.amount,400000);
+
+    // Preserve existing website/event rows as Basic becomes Pro.
+    const eventId=(await db.query("insert into public.events(wedding_id,event_name) values($1,'Existing wedding event') returning id",[basic.id])).rows[0].id;
+    assert.equal((await request(basic.id,basic.owner,'upgrade')).status,200);
+    const upgradeReceipt=(await ledger.list(basic.id)).find(row=>row.purpose==='upgrade');
+    const upgradeTxn=mockTransactions.get(upgradeReceipt.transaction_id);
+    assert.equal(upgradeTxn.items[0].price.id,upgradePrice);
+    assert.equal((await deliver(complete(upgradeTxn))).status,200);
+    assert.equal((await weddingRow(basic.id)).package_type,'rsvp');
+    assert.equal((await db.query('select count(*)::int n from public.events where id=$1',[eventId])).rows[0].n,1);
+    assert.equal((await request(basic.id,basic.owner,'upgrade')).status,409);
+
+    // A normal real-charge checkout can be reconciled by polling even if the
+    // completion notification arrives later. The paid amount must match exactly.
+    config.zeroCost=false;
+    assert.equal((await request(pro.id,pro.owner,'purchase')).status,200);
+    const [proReceipt]=await ledger.list(pro.id);
+    assert.equal(proReceipt.catalog_amount,500000);
+    const proTxn=mockTransactions.get(proReceipt.transaction_id);
+    assert.equal(proTxn.discount_id,null);
+    const originalProPrice=proTxn.items[0].price.id;
+    const proDone=complete(proTxn);
+    assert.equal(completedPaymentMatches(proReceipt,proTxn),true);
+    assert.equal(completedPaymentMatches(proReceipt,{...proTxn,discount_id:id('dsc_')}),false);
+    assert.equal(completedPaymentMatches(proReceipt,{...proTxn,items:[{quantity:1,price:{...proTxn.items[0].price,id:basicPrice}}]}),false);
+    assert.equal(originalProPrice,proPrice);
+    assert.equal((await (await request(pro.id,pro.owner)).json()).purchase.state,'verified');
+    assert.equal((await deliver(proDone)).status,200);
+    assert.equal((await ledger.list(pro.id))[0].paid_amount,500000);
+    assert.equal((await weddingRow(pro.id)).package_type,'rsvp');
+    assert.equal((await weddingRow(pro.id)).status,'published');
+
+    // A refund record is retained, older events cannot roll it back, and the
+    // paid website is left for administrator assessment of the adjustment.
+    const adjustment={id:id('adj_'),transaction_id:proTxn.id,action:'refund',status:'approved',type:'full',currency_code:'INR',totals:{total:'500000'}};
+    const refund=makeEvent('adjustment.updated',adjustment);
+    assert.equal((await deliver(refund)).status,200);
+    assert.equal((await deliver(refund)).status,200);
+    assert.equal((await deliver(makeEvent('adjustment.created',{...adjustment,status:'pending_approval'},new Date(Date.now()-60000)))).status,200);
+    assert.equal((await ledger.adjustments(pro.id))[0].status,'approved');
+    assert.equal((await ledger.adjustments(pro.id)).length,1);
+    assert.equal((await weddingRow(pro.id)).status,'published');
+
+    assert.equal((await request(wrong.id,wrong.owner,'purchase')).status,200);
+    const wrongTxn=mockTransactions.get((await ledger.list(wrong.id))[0].transaction_id);
+    wrongTxn.status='past_due';
+    assert.equal((await deliver(makeEvent('transaction.payment_failed',wrongTxn))).status,200);
+    const beforeRetry=calls;
+    assert.equal((await request(wrong.id,wrong.owner,'purchase')).status,200);
+    assert.equal(calls,beforeRetry);
+    wrongTxn.status='canceled';
+    assert.equal((await deliver(makeEvent('transaction.canceled',wrongTxn))).status,200);
+    assert.equal((await request(wrong.id,wrong.owner,'purchase')).status,200);
+    assert.equal(calls,beforeRetry+1);
+    const latestWrong=(await ledger.list(wrong.id)).find(row=>row.state==='open');
+    const wrongAmount=mockTransactions.get(latestWrong.transaction_id);
+    wrongAmount.details.totals.total='99999';
+    wrongAmount.details.totals.grand_total='99999';
+    assert.equal((await deliver(complete(wrongAmount))).status,200);
+    assert.equal((await weddingRow(wrong.id)).status,'draft');
+    assert.equal((await weddingRow(wrong.id)).payment_status,'unpaid');
+    assert.equal((await (await request(wrong.id,wrong.owner)).json()).purchase.state,'review');
+
+    interrupt=true;
+    assert.equal((await request(interrupted.id,interrupted.owner,'purchase')).status,503);
+    const reserved=(await ledger.list(interrupted.id))[0];
+    assert.equal(reserved.state,'reserved');
+    assert.equal(reserved.transaction_id,null);
+    const beforeInterruptedRetry=calls;
+    assert.equal((await request(interrupted.id,interrupted.owner,'purchase')).status,200);
+    assert.equal(calls,beforeInterruptedRetry);
+    const interruptedTxn=[...mockTransactions.values()].find(tx=>tx.custom_data.request_id===reserved.request_id);
+    assert.equal((await deliver(makeEvent('transaction.created',interruptedTxn))).status,200);
+    assert.equal((await ledger.list(interrupted.id))[0].transaction_id,interruptedTxn.id);
+    // Webhook completion remains valid when this account is removed from pilot.
+    config.weddingIds.delete(interrupted.id);
+    assert.equal((await request(interrupted.id,interrupted.owner)).status,404);
+    assert.equal((await deliver(complete(interruptedTxn))).status,200);
+    assert.equal((await weddingRow(interrupted.id)).status,'published');
+
+    assert.equal((await request(conflict.id,conflict.owner,'purchase')).status,200);
+    const conflictTxn=mockTransactions.get((await ledger.list(conflict.id))[0].transaction_id);
+    // Independent admin verified a different plan before the online payment.
+    await db.query("update public.weddings set payment_status='paid',package_type='rsvp' where id=$1",[conflict.id]);
+    const independentlyPaid=await weddingRow(conflict.id);
+    assert.equal((await deliver(complete(conflictTxn))).status,200);
+    assert.deepEqual(await weddingRow(conflict.id),independentlyPaid);
+    assert.equal((await ledger.list(conflict.id))[0].state,'review');
+    assert.deepEqual(await weddingRow(manual.id),manualSnapshot);
+  } finally {
+    db.release();
+    await pool.end();
+  }
+});

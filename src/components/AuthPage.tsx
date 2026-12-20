@@ -5,9 +5,10 @@ import { useAuth } from '../context/authContextState';
 
 interface AuthPageProps {
   mode: 'login' | 'signup';
+  onSignedIn?: () => void;
 }
 
-export default function AuthPage({ mode }: AuthPageProps) {
+export default function AuthPage({ mode, onSignedIn }: AuthPageProps) {
   const { isConfigured, signIn, signUp } = useAuth();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -48,6 +49,11 @@ export default function AuthPage({ mode }: AuthPageProps) {
 
       if (result.needsEmailConfirmation) {
         setNotice('Account created. Please confirm your email, then sign in.');
+        return;
+      }
+
+      if (!isSignup && onSignedIn) {
+        onSignedIn();
         return;
       }
 

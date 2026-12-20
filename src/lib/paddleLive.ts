@@ -1,0 +1,174 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { PackageType, PaymentStatus, WeddingStatus } from '../data/sampleWeddingData';
+
+export type PaddlePurpose = 'purchase' | 'upgrade';
+export type PaddlePayment = {
+  purpose: PaddlePurpose;
+  state: 'available' | 'open' | 'pending' | 'verified' | 'review';
+  amount: number;
+  zeroCost: boolean;
+  transactionId?: string;
+  paidAmount?: number;
+  invoiceNumber?: string;
+  completedAt?: string;
+  adjustments?: Array<{
+    action: string;
+    status: string;
+    total_minor: number | null;
+    currency_code: string | null;
+    occurred_at: string;
+  }>;
+};
+
+export type WeddingControls = { packageType: PackageType; paymentStatus: PaymentStatus; status: WeddingStatus; publishedAt: string | null; slug: string };
+export type PaddleDashboardState = {
+  purchase: PaddlePayment | null;
+  upgrade: PaddlePayment | null;
+  wedding: WeddingControls;
+  dashboardPath: string;
+  checkoutPath?: string;
+};
+export type PaddleCheckoutState = {
+  payment: PaddlePayment;
+  dashboardPath: string;
+  wedding: WeddingControls;
+  clientToken?: string;
+};
+
+export const paddleLiveEnabled = import.meta.env.VITE_PADDLE_LIVE_ENABLED === 'true';
+
+export const formatPaddleAmount = (amount: number) =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount / 100);
+
+async function requestPayment<T>(query: URLSearchParams, token: string, purpose?: PaddlePurpose, signal?: AbortSignal): Promise<T | null> {
+  const response = await fetch('/api/paddle-live?' + query, {
+    method: purpose ? 'POST' : 'GET',
+    cache: 'no-store',
+    signal,
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    ...(purpose ? { body: JSON.stringify({ purpose }) } : {}),
+  });
+  if (!purpose && response.status === 404) return null;
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw new Error(typeof data?.error === 'string' ? data.error : 'Could not verify the payment. Try refreshing its status.');
+  }
+  return data as T;
+}
+
+export function getCheckoutState(transactionId: string, token: string, signal?: AbortSignal) {
+  return requestPayment<PaddleCheckoutState>(new URLSearchParams({ transactionId }), token, undefined, signal);
+}
+
+type DashboardResult = { scope: string; data: PaddleDashboardState | null; error: string };
+export function useLivePaddlePayment(weddingId?: string, token?: string) {
+  const scope = paddleLiveEnabled && weddingId && token ? weddingId + ':' + token : '';
+  const [result, setResult] = useState<DashboardResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(0);
+  const requestLock = useRef(false);
+  const revision = useRef(0);
+  const current = result?.scope === scope ? result : null;
+  const refresh = useCallback(() => setRefreshing(version => version + 1), []);
+
+  useEffect(() => {
+    if (!scope || !weddingId || !token || requestLock.current) return;
+    const controller = new AbortController();
+    const version = ++revision.current;
+    void requestPayment<PaddleDashboardState>(new URLSearchParams({ weddingId }), token, undefined, controller.signal)
+      .then(data => {
+        if (!controller.signal.aborted && version === revision.current) setResult({ scope, data, error: '' });
+      })
+      .catch(error => {
+        if (!controller.signal.aborted && version === revision.current) {
+          setResult(previous => ({
+            scope, data: previous?.scope === scope ? previous.data : null, error: error instanceof Error ? error.message : 'Payment status unavailable.',
+          }));
+        }
+      });
+    return () => controller.abort();
+  }, [scope, weddingId, token, refreshing]);
+
+  const pending = current?.data?.purchase?.state === 'pending' || current?.data?.upgrade?.state === 'pending';
+  useEffect(() => {
+    if (!scope || !pending) return;
+    const timer = window.setInterval(refresh, 7000);
+    const stop = window.setTimeout(() => window.clearInterval(timer), 60000);
+    return () => { window.clearInterval(timer); window.clearTimeout(stop); };
+  }, [scope, pending, refresh]);
+
+  async function openCheckout(purpose: PaddlePurpose) {
+    if (!scope || !weddingId || !token || requestLock.current) return;
+    requestLock.current = true;
+    setBusy(true);
+    const version = ++revision.current;
+    try {
+      const data = await requestPayment<PaddleDashboardState>(new URLSearchParams({ weddingId }), token, purpose);
+      if (version !== revision.current) return;
+      setResult({ scope, data, error: '' });
+      if (data?.checkoutPath && /^\/checkout\?_ptxn=txn_[a-z0-9]{26}$/.test(data.checkoutPath)) {
+        window.location.assign(data.checkoutPath);
+      }
+    } catch (error) {
+      if (version === revision.current) {
+        setResult(previous => ({ scope, data: previous?.scope === scope ? previous.data : null, error: error instanceof Error ? error.message : 'Could not open checkout.' }));
+      }
+    } finally {
+      requestLock.current = false;
+      setBusy(false);
+    }
+  }
+
+  return { data: scope ? current?.data ?? null : null, checking: Boolean(scope && !current), error: scope ? current?.error ?? '' : '', busy, openCheckout, refresh };
+}
+
+type LivePaddle = {
+  Initialize: (options: {
+    token: string;
+    checkout: { settings: { showAddDiscounts: boolean } };
+    eventCallback: (event: { name: string }) => void;
+  }) => void;
+};
+let paddleLoader: Promise<void> | undefined;
+const paddleEvents = new EventTarget();
+
+export function onLiveCheckoutEvent(listener: (name: string) => void) {
+  const handler = (event: Event) => listener((event as CustomEvent<string>).detail);
+  paddleEvents.addEventListener('checkout', handler);
+  return () => paddleEvents.removeEventListener('checkout', handler);
+}
+
+// Paddle.js automatically opens the transaction in the _ptxn parameter.
+// Load and initialize it only once the server authorizes that transaction.
+export function loadLiveCheckout(token: string) {
+  if (!token.startsWith('live_')) return Promise.reject(new Error('Invalid live checkout token.'));
+  paddleLoader ??= new Promise<void>((resolve, reject) => {
+    const script = document.createElement('script');
+    const fail = () => {
+      script.remove();
+      reject(new Error('Checkout could not load. Try again.'));
+    };
+    script.src = 'https://cdn.paddle.com/paddle/v2/paddle.js';
+    script.async = true;
+    script.onerror = fail;
+    script.onload = () => {
+      try {
+        const paddle = (window as Window & { Paddle?: LivePaddle }).Paddle;
+        if (!paddle) { fail(); return; }
+        paddle.Initialize({
+          token,
+          checkout: { settings: { showAddDiscounts: false } },
+          eventCallback: ({ name }) => {
+            paddleEvents.dispatchEvent(new CustomEvent('checkout', { detail: name }));
+          },
+        });
+        resolve();
+      } catch { fail(); }
+    };
+    document.head.append(script);
+  }).catch((error: unknown) => {
+    paddleLoader = undefined;
+    throw error;
+  });
+  return paddleLoader;
+}

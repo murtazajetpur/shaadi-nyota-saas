@@ -46,6 +46,7 @@ const WhatsAppPilotPage = lazy(() => import('./components/WhatsAppPilotPage'));
 const AuthPage = lazy(() => import('./components/AuthPage'));
 const PasswordRecoveryPage = lazy(() => import('./components/PasswordRecoveryPage'));
 const CreateWeddingPage = lazy(() => import('./components/CreateWeddingPage'));
+const PaddleCheckoutPage = lazy(() => import('./components/PaddleCheckoutPage'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const InviteExperience = lazy(() => import('./components/InviteExperience'));
 const MarketingHome = lazy(() => import('./components/MarketingHome'));
@@ -815,6 +816,10 @@ function AppRoutes() {
 
   if (isCreateWedding) {
     return <CreateWeddingPage />;
+  }
+
+  if (firstSegment === 'checkout' && pathParts.length === 1) {
+    return <PaddleCheckoutPage />;
   }
 
   if (isTemplateDemo) {

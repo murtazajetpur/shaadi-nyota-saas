@@ -19,6 +19,10 @@
             "destination": "/privacy-policy.html"
         },
         {
+            "source": "/checkout",
+            "destination": "/"
+        },
+        {
             "source": "/:slug/invite/:guestCode",
             "destination": "/api/invite-preview?slug=:slug&guestCode=:guestCode"
         },
@@ -36,6 +40,12 @@
         }
     ],
     "headers": [
+        {
+            "source": "/checkout",
+            "headers": [
+                { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+            ]
+        },
         {
             "source": "/assets/(.*)",
             "headers": [

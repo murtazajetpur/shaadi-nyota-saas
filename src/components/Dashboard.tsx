@@ -30,6 +30,8 @@ import { mergeDashboardEvents, recoveredDashboardEventId, remapDashboardEventIds
 import { useAuth } from '../context/authContextState';
 import { createAuthenticatedDataClient } from '../lib/supabaseClient';
 import { updateWeddingPaymentStatus, validateWeddingSlug } from '../lib/weddingOnboarding';
+import { useLivePaddlePayment, type WeddingControls } from '../lib/paddleLive';
+import PaddleLivePayment from './PaddleLivePayment';
 import {
     createSupabaseEvent,
     deleteSupabaseEvent,
@@ -1224,6 +1226,30 @@ export default function Dashboard({
     );
     const hasDashboardGuestAccess = isAdminMode || canManageGuests(weddingData);
     const dashboardAccessToken = session?.access_token;
+    const paddle = useLivePaddlePayment(supabaseWeddingId, dashboardAccessToken);
+    const onlineBilling = Boolean(paddle.data?.purchase || paddle.data?.upgrade);
+    const applyPaddleControls = useEffectEvent((controls: WeddingControls) => {
+        const current = weddingDataRef.current;
+        const protectedAddress = controls.status === 'published' || Boolean(controls.publishedAt);
+        const slug = protectedAddress ? controls.slug : current.wedding.slug;
+        if (current.wedding.packageType === controls.packageType && current.wedding.paymentStatus === controls.paymentStatus
+            && current.wedding.status === controls.status && (current.wedding.publishedAt ?? null) === controls.publishedAt
+            && current.wedding.slug === slug) return;
+        const saved = JSON.parse(savedWeddingContentSignatureRef.current) as SampleWeddingData;
+        saved.wedding.packageType = controls.packageType;
+        if (protectedAddress) saved.wedding.slug = controls.slug;
+        savedWeddingContentSignatureRef.current = getWeddingContentDraftSignature(saved);
+        const next = { ...current, wedding: { ...current.wedding, slug, packageType: controls.packageType,
+            paymentStatus: controls.paymentStatus, status: controls.status, publishedAt: controls.publishedAt ?? undefined } };
+        weddingDataRef.current = next;
+        setWeddingData(next);
+        syncDashboardDirtyState();
+    });
+    useEffect(() => {
+        if (paddle.data && (paddle.data.purchase?.state === 'verified' || paddle.data.upgrade?.state === 'verified')) {
+            applyPaddleControls(paddle.data.wedding);
+        }
+    }, [paddle.data]);
     const dashboardWhatsApp = useDashboardWhatsApp(
         activeTab === 'guests' && hasDashboardGuestAccess ? supabaseWeddingId : undefined,
         dashboardAccessToken,
@@ -4316,10 +4342,28 @@ export default function Dashboard({
                         </section>
                         <details id="workspace-billing" className="workspace-fold" open={websiteActivationState === 'unpaid' || undefined}>
                             <summary>Plan & billing <span>{getPackageDisplayLabel(weddingData.wedding.packageType)} · {paymentStatusLabels[weddingData.wedding.paymentStatus]}</span></summary>
-                            <ManualPaymentCard packageType={weddingData.wedding.packageType} paymentStatus={weddingData.wedding.paymentStatus}
-                                whatsAppContext={paymentWhatsAppContext} onRequestVerification={handlePaymentVerificationRequest}
-                                isRequestingVerification={isRequestingVerification} />
-                            {showPlanUpgrade && <RsvpUpgradeCard whatsAppContext={paymentWhatsAppContext} />}
+                            {paddle.checking ? <p className="dashboard-note" role="status">Checking payment options…</p> : (
+                                <>
+                                    {!paddle.data && paddle.error ? (
+                                        <section className="manual-payment-card" role="alert">
+                                            <p>Could not check your payment options. Refresh payment status before paying.</p>
+                                            <button type="button" className="dashboard-primary-btn secondary" onClick={paddle.refresh}>Refresh payment status</button>
+                                        </section>
+                                    ) : (
+                                        <>
+                                            {!paddle.data?.purchase && <ManualPaymentCard packageType={weddingData.wedding.packageType} paymentStatus={weddingData.wedding.paymentStatus}
+                                                whatsAppContext={paymentWhatsAppContext} onRequestVerification={handlePaymentVerificationRequest}
+                                                isRequestingVerification={isRequestingVerification} />}
+                                            {[paddle.data?.purchase, paddle.data?.upgrade].filter((payment) => Boolean(payment)).map((payment) => payment && (
+                                                <PaddleLivePayment key={payment.purpose} payment={payment} busy={paddle.busy}
+                                                    error={paddle.error} hasUnsavedChanges={hasUnsavedChanges || isSavingDashboard}
+                                                    openCheckout={paddle.openCheckout} refresh={paddle.refresh} />
+                                            ))}
+                                            {showPlanUpgrade && !onlineBilling && <RsvpUpgradeCard whatsAppContext={paymentWhatsAppContext} />}
+                                        </>
+                                    )}
+                                </>
+                            )}
                         </details>
                         {validationCount > 0 && (
                             <div className="validation-summary" role="alert">
@@ -5253,7 +5297,7 @@ export default function Dashboard({
                         </div>
                     </div>
                 ) : (
-                    <RsvpPlanLockedPanel title="Invitations are locked" whatsAppContext={paymentWhatsAppContext} />
+                    <RsvpPlanLockedPanel title="Invitations are locked" whatsAppContext={paymentWhatsAppContext} onOnlineBilling={onlineBilling ? openWorkspaceBilling : undefined} />
                 ))}
 
                 {activeTab === 'rsvp-settings' && (hasDashboardRsvpAccess ? (
@@ -5307,7 +5351,7 @@ export default function Dashboard({
                         </section>
                     </div>
                 ) : (
-                    <RsvpPlanLockedPanel title="RSVP Form is locked" whatsAppContext={paymentWhatsAppContext} />
+                    <RsvpPlanLockedPanel title="RSVP Form is locked" whatsAppContext={paymentWhatsAppContext} onOnlineBilling={onlineBilling ? openWorkspaceBilling : undefined} />
                 ))}
                 {activeTab === 'rsvp' && (hasDashboardRsvpAccess ? (
                     <div className="dashboard-panel rsvp-dashboard-panel">
@@ -5409,7 +5453,7 @@ export default function Dashboard({
                         )}
                     </div>
                 ) : (
-                    <RsvpPlanLockedPanel title="RSVP Responses is locked" whatsAppContext={paymentWhatsAppContext} />
+                    <RsvpPlanLockedPanel title="RSVP Responses is locked" whatsAppContext={paymentWhatsAppContext} onOnlineBilling={onlineBilling ? openWorkspaceBilling : undefined} />
                 ))}
 
                 {activeTab === 'closing-gallery' && (
@@ -6141,9 +6185,11 @@ function RsvpUpgradeCard({ whatsAppContext }: { whatsAppContext: PaymentWhatsApp
 function RsvpPlanLockedPanel({
     title,
     whatsAppContext,
+    onOnlineBilling,
 }: {
     title: string;
     whatsAppContext: PaymentWhatsAppContext;
+    onOnlineBilling?: () => void;
 }) {
     return (
         <div className="dashboard-panel dashboard-locked-panel">
@@ -6156,7 +6202,8 @@ function RsvpPlanLockedPanel({
                     RSVP responses, and meal preferences.
                 </p>
             </div>
-            <RsvpUpgradeCard whatsAppContext={whatsAppContext} />
+            {onOnlineBilling ? <button type="button" className="dashboard-primary-btn" onClick={onOnlineBilling}>View plan & billing</button>
+                : <RsvpUpgradeCard whatsAppContext={whatsAppContext} />}
         </div>
     );
 }
