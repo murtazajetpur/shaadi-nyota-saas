@@ -40,11 +40,14 @@ test('live checkout requires production, separate live secrets and explicit test
   assert.equal(readLiveCheckoutConfig(env).zeroCost, true);
   assert.equal(readLiveCheckoutConfig({ ...env, PADDLE_LIVE_TEST_ZERO_COST: 'false' }).zeroCost, false);
   const promoWedding=randomUUID();
-  const promoConfig=readLiveCheckoutConfig({...env,PADDLE_LIVE_PROMO_CODE:'SHAADI2000',PADDLE_LIVE_PROMO_DISCOUNT_ID:id('dsc_'),PADDLE_LIVE_PROMO_TEST_WEDDING_ID:promoWedding});
+  const nextPromoWedding=randomUUID();
+  const promoConfig=readLiveCheckoutConfig({...env,PADDLE_LIVE_PROMO_CODE:'SHAADI2000',PADDLE_LIVE_PROMO_DISCOUNT_ID:id('dsc_'),PADDLE_LIVE_PROMO_TEST_WEDDING_ID:promoWedding,PADDLE_LIVE_PROMO_TEST_WEDDING_IDS:nextPromoWedding});
   assert.equal(promoConfig.zeroCost,true);
   assert.ok(promoConfig.weddingIds.has(promoWedding));
   assert.equal(promoConfig.promo,null);
-  assert.equal(promoConfig.promoTest.weddingId,promoWedding);
+  assert.ok(promoConfig.promoTest.weddingIds.has(promoWedding));
+  assert.ok(promoConfig.promoTest.weddingIds.has(nextPromoWedding));
+  assert.ok(promoConfig.weddingIds.has(nextPromoWedding));
   for (const overrides of [
     { VERCEL_ENV: 'preview' }, { PADDLE_LIVE_ENABLED: 'false' }, { PADDLE_LIVE_TEST_WEDDING_IDS: '' },
     { PADDLE_LIVE_TEST_WEDDING_IDS: 'all' }, { PADDLE_LIVE_API_KEY: 'pdl_sdbx_apikey_example' },
@@ -279,7 +282,7 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     const discounted=await createWedding('rsvp');
     config.zeroCost=true;
     config.promo=null;
-    config.promoTest={weddingId:discounted.id,code:'SHAADI2000',id:promoId};
+    config.promoTest={weddingIds:new Set([discounted.id]),code:'SHAADI2000',id:promoId};
     assert.equal((await request(discounted.id,discounted.owner,'purchase')).status,400);
     const discountBasic=await createWedding('basic');
     assert.equal((await request(discounted.id,discounted.owner,'purchase','WRONG')).status,400);

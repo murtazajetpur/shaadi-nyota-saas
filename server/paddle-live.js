@@ -47,14 +47,16 @@ export function readLiveCheckoutConfig(env) {
   const promoCode = env.PADDLE_LIVE_PROMO_CODE?.trim().toUpperCase();
   const promoId = env.PADDLE_LIVE_PROMO_DISCOUNT_ID;
   const promo = promoCode && discountPattern.test(promoId ?? '') ? { code: promoCode, id: promoId } : null;
-  const promoWedding = env.PADDLE_LIVE_PROMO_TEST_WEDDING_ID?.trim().toLowerCase();
-  if (promo && uuidPattern.test(promoWedding ?? '')) allowed.push(promoWedding);
+  const promoWeddings = [env.PADDLE_LIVE_PROMO_TEST_WEDDING_ID, env.PADDLE_LIVE_PROMO_TEST_WEDDING_IDS]
+    .filter(Boolean).join(',').split(',').map(id => id.trim().toLowerCase()).filter(Boolean);
+  const validPromoWeddings = promo && promoWeddings.every(id => uuidPattern.test(id)) ? promoWeddings : [];
+  allowed.push(...validPromoWeddings);
   if (!config?.apiKey || env.PADDLE_LIVE_ENABLED !== 'true' || !clientToken?.startsWith('live_')
     || !allowed.length || allowed.some(id => !uuidPattern.test(id))
     || !Object.values(prices).every(id => pricePattern.test(id ?? '')) || new Set(Object.values(prices)).size !== 3
     || !['true', 'false'].includes(zeroCost)) return null;
   return { ...config, clientToken, prices, weddingIds: new Set(allowed), zeroCost: zeroCost === 'true', promo: zeroCost === 'false' ? promo : null,
-    promoTest: promo && uuidPattern.test(promoWedding ?? '') ? { weddingId: promoWedding, ...promo } : null };
+    promoTest: promo && validPromoWeddings.length ? { weddingIds: new Set(validPromoWeddings), ...promo } : null };
 }
 
 export function connectLiveLedger(config) {
@@ -332,7 +334,7 @@ export function makeLiveCheckoutHandler({
       if (transactionId && !linked) return json({ error: 'Checkout link unavailable.' }, 404);
       const weddingId = requestedWedding || linked.wedding_id;
       if (!config.weddingIds.has(weddingId)) return json({ error: 'Online checkout is unavailable.' }, 404);
-      const dedicatedPromo = config.promoTest?.weddingId === weddingId;
+      const dedicatedPromo = config.promoTest?.weddingIds.has(weddingId);
       if (dedicatedPromo) config = { ...config, zeroCost: false, promo: config.promoTest, promoRequired: true };
       let access = await getAccess(request, config, weddingId);
       if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
