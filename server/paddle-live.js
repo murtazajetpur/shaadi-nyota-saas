@@ -130,9 +130,9 @@ class CatalogPriceError extends Error {
   }
 }
 
-export async function paddleRequest(config, path, body) {
+export async function paddleRequest(config, path, body, method = body ? 'POST' : 'GET') {
   const response = await fetch(apiBase + path, {
-    method: body ? 'POST' : 'GET',
+    method,
     headers: { Authorization: 'Bearer ' + config.apiKey, 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(8000),
     body: body ? JSON.stringify(body) : undefined,
@@ -237,8 +237,7 @@ function viewPayment(row, wedding, purpose, config, adjustments) {
     if (!eligible) return null;
     const catalog = purpose === 'upgrade' ? 'upgrade' : wedding.package_type;
     return { purpose, state: 'available', amount: catalogAmounts[catalog], zeroCost: config.zeroCost,
-      discountAvailable: Boolean(config.promo && catalog === 'rsvp' && purpose === 'purchase'),
-      discountRequired: Boolean(config.promoRequired) };
+      discountAvailable: Boolean(config.promo && catalog === 'rsvp' && purpose === 'purchase') };
   }
   const history = adjustments.filter(adjustment => adjustment.transaction_id === row.transaction_id);
   const common = {
@@ -250,7 +249,8 @@ function viewPayment(row, wedding, purpose, config, adjustments) {
   };
   if (row.state === 'completed') return { ...common, state: 'verified' };
   if (row.state === 'review' || !rowStillEligible(row, wedding)) return { ...common, state: 'review' };
-  if (row.state === 'open' && row.transaction_id) return { ...common, state: 'open' };
+  if (row.state === 'open' && row.transaction_id) return { ...common, state: 'open',
+    canRestart: Boolean(config.promo && !row.zero_cost_test && purpose === 'purchase' && row.original_plan === 'rsvp') };
   return { ...common, state: 'pending' };
 }
 
@@ -335,7 +335,7 @@ export function makeLiveCheckoutHandler({
       const weddingId = requestedWedding || linked.wedding_id;
       if (!config.weddingIds.has(weddingId)) return json({ error: 'Online checkout is unavailable.' }, 404);
       const dedicatedPromo = config.promoTest?.weddingIds.has(weddingId);
-      if (dedicatedPromo) config = { ...config, zeroCost: false, promo: config.promoTest, promoRequired: true };
+      if (dedicatedPromo) config = { ...config, zeroCost: false, promo: config.promoTest };
       let access = await getAccess(request, config, weddingId);
       if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
       if (linked) {
@@ -373,14 +373,41 @@ export function makeLiveCheckoutHandler({
         if (code && (!config.promo || config.promo.code !== code || kind !== 'purchase' || access.wedding.package_type !== 'rsvp')) {
           return json({ error: 'This discount code is invalid or unavailable for this plan.' }, 400);
         }
-        if (config.promoRequired && (!previous || !currentStates.includes(previous.state)) && !code) return json({ error: 'Enter the launch discount code to start this test checkout.' }, 400);
-        const next = await createOrResume(ledger, config, paddle, access.wedding, kind, previous, code ? config.promo.id : null);
+        let next;
+        if (body.restartTransactionId != null) {
+          if (kind !== 'purchase' || access.wedding.package_type !== 'rsvp' || !config.promo
+            || previous?.zero_cost_test || previous?.transaction_id !== body.restartTransactionId
+            || !transactionPattern.test(body.restartTransactionId ?? '')) {
+            return json({ error: 'This checkout changed. Refresh its status before starting again.' }, 409);
+          }
+          if (previous.state === 'canceled') {
+            next = previous;
+          } else {
+            if (previous.state !== 'open') return json({ error: 'This payment is being processed. Refresh its status before starting again.' }, 409);
+            const path = '/transactions/' + previous.transaction_id;
+            const transaction = await paddle(config, path);
+            if (!transactionMatches(previous, transaction) || !['draft', 'ready'].includes(transaction.status)
+              || !Array.isArray(transaction.payments) || transaction.payments.some(attempt => !['error', 'canceled', 'dropped'].includes(attempt.status))) {
+              return json({ error: 'This payment may already be processing. Refresh its status before starting again.' }, 409);
+            }
+            try {
+              const canceled = await paddle(config, path, { status: 'canceled' }, 'PATCH');
+              next = await observeTransaction(ledger, previous, canceled);
+            } catch (error) {
+              if (error instanceof PaddleRequestError) return json({ error: 'Could not close this checkout. Refresh its payment status before trying again.' }, 409);
+              throw error;
+            }
+            if (next.state !== 'canceled') return json({ error: 'Could not confirm the checkout was closed. Refresh its status.' }, 409);
+          }
+        } else {
+          next = await createOrResume(ledger, config, paddle, access.wedding, kind, previous, code ? config.promo.id : null);
+        }
         if (kind === 'purchase') purchase = next; else upgrade = next;
         if (next?.state === 'completed') {
           access = await getAccess(request, config, weddingId);
           if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
         }
-        if (next?.state === 'open' && next.transaction_id && rowStillEligible(next, access.wedding)) {
+        if (!body.restartTransactionId && next?.state === 'open' && next.transaction_id && rowStillEligible(next, access.wedding)) {
           checkoutPath = '/checkout?' + new URLSearchParams({ _ptxn: next.transaction_id });
         }
       }

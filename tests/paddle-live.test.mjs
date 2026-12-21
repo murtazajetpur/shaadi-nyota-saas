@@ -66,6 +66,70 @@ test('live checkout requires production, separate live secrets and explicit test
   assert.equal(hasValidPaddleSignature(Buffer.from(raw),signature,secret,Date.now()+120000),false);
 });
 
+test('paid Pro pilot allows blank or valid discount codes and can safely restart an unpaid checkout', async () => {
+  const wedding = { id: randomUUID(), owner_id: randomUUID(), package_type: 'rsvp', status: 'draft', payment_status: 'unpaid' };
+  const discountId = id('dsc_');
+  const config = readLiveCheckoutConfig({ ...env, PADDLE_LIVE_PROMO_CODE: 'SHAADI2000', PADDLE_LIVE_PROMO_DISCOUNT_ID: discountId,
+    PADDLE_LIVE_PROMO_TEST_WEDDING_ID: wedding.id });
+  const receipts = [];
+  const transactions = new Map();
+  let cancellations = 0;
+  const ledger = {
+    list: async () => [...receipts].reverse(), adjustments: async () => [],
+    reserve: async (w, purpose, priceId, amount, zeroCost, requestId, discount) => {
+      const receipt = { request_id: requestId, wedding_id: w.id, owner_id: w.owner_id, original_plan: w.package_type,
+        purpose, price_id: priceId, catalog_amount: amount, zero_cost_test: zeroCost, discount_id: discount, state: 'reserved' };
+      receipts.push(receipt); return receipt;
+    },
+    observe: async (receipt, txn, state) => Object.assign(receipt, { transaction_id: txn.id, state }),
+  };
+  const paddle = async (_config, path, body, method) => {
+    if (path.startsWith('/prices/')) return price(proPrice, 500000);
+    if (path.startsWith('/transactions/')) {
+      const txn = transactions.get(path.split('/').pop());
+      if (method === 'PATCH') { assert.deepEqual(body, { status: 'canceled' }); cancellations++; txn.status = 'canceled'; }
+      return txn;
+    }
+    const amount = body.discount_id ? '300000' : '500000';
+    assert.equal(body.discount, undefined);
+    const txn = { id: id('txn_'), status: 'draft', currency_code: 'INR', collection_mode: 'automatic',
+      custom_data: body.custom_data, items: [{ price: price(proPrice,500000), quantity: 1 }], discount_id: body.discount_id ?? null,
+      details: { totals: { grand_total: amount, total: amount, currency_code: 'INR' } }, payments: [] };
+    transactions.set(txn.id,txn); return txn;
+  };
+  const handler = makeLiveCheckoutHandler({ getConfig: () => config, getLedger: () => ledger, paddle,
+    getAccess: async () => ({ wedding, operatorId: wedding.owner_id }) });
+  const request = body => handler(new Request('https://test.invalid/api/paddle-live?weddingId='+wedding.id, {
+    method: 'POST', headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' }, body: JSON.stringify({ purpose:'purchase', ...body }) }));
+  assert.equal((await request({discountCode:'WRONG'})).status,400);
+  const fullResponse = await request({discountCode:''});
+  assert.equal(fullResponse.status,200);
+  const full = await fullResponse.json();
+  const fullId = full.purchase.transactionId;
+  assert.equal(full.purchase.amount,500000);
+  assert.equal(full.purchase.discountAmount,undefined);
+  assert.equal(full.purchase.canRestart,true);
+  assert.equal(transactions.get(fullId).details.totals.grand_total,'500000');
+  assert.equal((await request({restartTransactionId:id('txn_')})).status,409);
+  transactions.get(fullId).payments = [{status:'pending_no_action_required'}];
+  assert.equal((await request({restartTransactionId:fullId})).status,409);
+  assert.equal(cancellations,0);
+  transactions.get(fullId).payments = [];
+  const canceled = await request({restartTransactionId:fullId});
+  assert.equal(canceled.status,200);
+  const available = await canceled.json();
+  assert.equal(available.purchase.state,'available');
+  assert.equal(available.purchase.discountAvailable,true);
+  assert.equal(available.checkoutPath,undefined);
+  const discounted = await request({discountCode:'SHAADI2000'});
+  assert.equal(discounted.status,200);
+  const promo = await discounted.json();
+  assert.equal(promo.purchase.discountAmount,200000);
+  assert.equal(transactions.get(promo.purchase.transactionId).details.totals.grand_total,'300000');
+  assert.equal((await request({restartTransactionId:fullId})).status,409);
+  assert.equal(cancellations,1);
+});
+
 test('private payment ledger and signed live payment flow fulfill only the reserved wedding, once, including upgrades, retries, failures and adjustments', {
   skip: !port && 'Use a disposable PostgreSQL cluster via PADDLE_LIVE_TEST_PG_PORT',
 }, async () => {
@@ -283,7 +347,14 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     config.zeroCost=true;
     config.promo=null;
     config.promoTest={weddingIds:new Set([discounted.id]),code:'SHAADI2000',id:promoId};
-    assert.equal((await request(discounted.id,discounted.owner,'purchase')).status,400);
+    const regular=await createWedding('rsvp');
+    config.promoTest.weddingIds.add(regular.id);
+    const regularResponse=await request(regular.id,regular.owner,'purchase');
+    assert.equal(regularResponse.status,200);
+    const [regularReceipt]=await ledger.list(regular.id);
+    assert.equal(regularReceipt.discount_id,null);
+    assert.equal(regularReceipt.zero_cost_test,false);
+    assert.equal(mockTransactions.get(regularReceipt.transaction_id).details.totals.grand_total,'500000');
     const discountBasic=await createWedding('basic');
     assert.equal((await request(discounted.id,discounted.owner,'purchase','WRONG')).status,400);
     assert.equal((await request(discountBasic.id,discountBasic.owner,'purchase','SHAADI2000')).status,400);

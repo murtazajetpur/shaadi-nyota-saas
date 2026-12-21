@@ -8,7 +8,7 @@ export default function PaddleLivePayment({
   busy: boolean;
   error: string;
   hasUnsavedChanges: boolean;
-  openCheckout: (purpose: PaddlePurpose, discountCode?: string) => Promise<void>;
+  openCheckout: (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string) => Promise<void>;
   refresh: () => void;
 }) {
   const [discountCode, setDiscountCode] = useState('');
@@ -35,10 +35,10 @@ export default function PaddleLivePayment({
       {payment.discountAmount && <p>Launch discount applied: {formatPaddleAmount(payment.discountAmount)} off.</p>}
       {payment.discountAvailable && payment.state === 'available' && (
         <label className="paddle-discount-field">
-          Discount code {payment.discountRequired ? '(required)' : '(optional)'}
+          Discount code (optional)
           <input type="text" value={discountCode} onChange={event => setDiscountCode(event.target.value)}
             placeholder="Enter discount code" maxLength={32} disabled={busy} autoComplete="off" />
-          <small>The discounted total will appear in checkout before payment.</small>
+          <small>Leave this blank to pay the regular price.</small>
         </label>
       )}
       {payment.zeroCost && <p>A test discount reduces the checkout total to ₹0.</p>}
@@ -53,12 +53,19 @@ export default function PaddleLivePayment({
         ))}</ul>
         <p>Contact support for questions about a refund or adjustment.</p>
       </div>}
+      {payment.canRestart && <p>To use a different discount code or pay the regular price, close the current unpaid checkout using Change discount code.</p>}
       {error && <p role="alert">{error}</p>}
       {canOpen && hasUnsavedChanges && <p>Save your wedding changes before opening checkout.</p>}
       <div className="manual-payment-actions">
         {canOpen && (
           <button className="dashboard-primary-btn" type="button" disabled={busy || hasUnsavedChanges} onClick={() => void openCheckout(payment.purpose, payment.state === 'available' ? discountCode.trim() : undefined)}>
             {busy ? 'Opening checkout…' : payment.state === 'open' ? 'Resume checkout' : upgrade ? 'Pay for Pro upgrade' : 'Pay securely'}
+          </button>
+        )}
+        {payment.canRestart && payment.transactionId && (
+          <button className="dashboard-primary-btn secondary" type="button" disabled={busy}
+            onClick={() => { setDiscountCode(''); void openCheckout(payment.purpose, undefined, payment.transactionId); }}>
+            Change discount code
           </button>
         )}
         <button className="dashboard-primary-btn secondary" type="button" disabled={busy} onClick={refresh}>Refresh payment status</button>
