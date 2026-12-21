@@ -22,6 +22,7 @@ interface Section4Props {
     events: WeddingEvent[];
     guest?: WeddingGuest;
     personalizedInviteMode?: boolean;
+    previewOnly?: boolean;
 }
 
 const normalizeInvitedCount = (value: unknown) => Math.max(1, Math.floor(Number(value) || 1));
@@ -43,7 +44,7 @@ const loadStoredRsvpResponses = () => {
     }
 };
 
-export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, personalizedInviteMode = false }: Section4Props) {
+export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, personalizedInviteMode = false, previewOnly = false }: Section4Props) {
     const backgroundImageSrc = getOptimizedAssetPath(rsvp.backgroundImageSrc);
     const rsvpSectionStyle = backgroundImageSrc
         ? ({ '--rsvp-background-image': 'url(' + JSON.stringify(backgroundImageSrc) + ')' } as CSSProperties)
@@ -51,7 +52,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
     const rsvpBackgroundClassName = backgroundImageSrc ? ' has-custom-background' : '';
     const [responses, setResponses] = useState<RsvpResponse[]>(() => (
         events.map((event) => {
-            const stored = guest
+            const stored = guest && !previewOnly
                 ? loadStoredRsvpResponses().find((response) => (
                     response.weddingSlug === weddingSlug &&
                     response.guestId === guest.id &&
@@ -72,6 +73,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
     const [mealPreference, setMealPreference] = useState<MealPreference>(() => {
         if (!guest) return '';
         if (guest.mealPreference) return guest.mealPreference;
+        if (previewOnly) return '';
         return loadStoredRsvpResponses().find((response) => (
             response.weddingSlug === weddingSlug &&
             response.guestId === guest.id &&
@@ -81,7 +83,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
     const [submitted, setSubmitted] = useState(false);
     const [submitError, setSubmitError] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>(weddingId && guest ? 'loading' : 'ready');
+    const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>(!previewOnly && weddingId && guest ? 'loading' : 'ready');
     const [loadAttempt, setLoadAttempt] = useState(0);
     const submissionInFlight = useRef(false);
     const successMessageRef = useRef<HTMLDivElement>(null);
@@ -90,7 +92,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
         let mounted = true;
 
         const loadResponses = async () => {
-            if (!weddingId || !guest) return;
+            if (previewOnly || !weddingId || !guest) return;
             try {
                 const result = await loadSupabasePersonalizedRsvpResponses(weddingSlug, guest.inviteCode);
                 if (!mounted) return;
@@ -124,7 +126,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
         return () => {
             mounted = false;
         };
-    }, [events, guest, weddingId, weddingSlug, loadAttempt]);
+    }, [events, guest, weddingId, weddingSlug, loadAttempt, previewOnly]);
 
     useEffect(() => {
         if (!submitted) return;
@@ -207,7 +209,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
             const updatedAt = new Date().toISOString();
             const mealValue = hasPositiveResponse && rsvp.mealPreferenceEnabled ? mealPreference : '';
 
-            if (weddingId) {
+            if (!previewOnly && weddingId) {
                 const result = await saveSupabaseRsvpSubmission({
                     weddingId,
                     weddingSlug,
@@ -222,7 +224,7 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
                     setSubmitError('We could not save your RSVP. Your answers are still here. Please try again.');
                     return;
                 }
-            } else {
+            } else if (!previewOnly) {
                 const storedResponses = loadStoredRsvpResponses();
                 const submittedResponses: StoredRsvpResponse[] = responses.map((response) => ({
                     ...response,
@@ -357,7 +359,8 @@ export default function Section4({ rsvp, weddingId, weddingSlug, events, guest, 
 
                 {submitted && (
                     <div ref={successMessageRef} className="rsvp-step success-step rsvp-submit-success" role="status" aria-live="polite">
-                        <h3>RSVP saved</h3>
+                        <h3>{previewOnly ? 'Preview RSVP completed' : 'RSVP saved'}</h3>
+                        {previewOnly && <p className="success-text">This test response was not saved.</p>}
                         {rsvp.successMessage.map((message) => (
                             <p key={message} className="success-text">{message}</p>
                         ))}

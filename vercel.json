@@ -41,6 +41,14 @@
     ],
     "headers": [
         {
+            "source": "/__device-preview.html",
+            "headers": [
+                { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+                { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+                { "key": "Content-Security-Policy", "value": "frame-ancestors 'self'" }
+            ]
+        },
+        {
             "source": "/checkout",
             "headers": [
                 { "key": "X-Robots-Tag", "value": "noindex, nofollow" }

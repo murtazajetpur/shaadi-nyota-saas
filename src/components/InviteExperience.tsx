@@ -19,6 +19,7 @@ interface InviteExperienceProps {
   requirePersonalizedInvite?: boolean;
   enableResponsiveOpeningVideo?: boolean;
   previewMode?: boolean;
+  previewOnlyRsvp?: boolean;
   previewScrollFrame?: boolean;
   forceSectionsVisible?: boolean;
   forceEventsVisible?: boolean;
@@ -39,6 +40,7 @@ function ClassicInviteExperience({
   personalizedInviteMode = false,
   enableResponsiveOpeningVideo = true,
   previewMode = false,
+  previewOnlyRsvp = false,
   previewScrollFrame = false,
   forceSectionsVisible = false,
   demoPreviewMode = false,
@@ -147,6 +149,7 @@ function ClassicInviteExperience({
           hidePublicRsvpPrompt={requirePersonalizedInvite}
           showStoryScrollPrompt={heroDone && data.hero.skipRevealImage}
           openInvitation={openInvitation}
+          previewOnlyRsvp={previewOnlyRsvp}
         />
       )}
     </div>
@@ -181,6 +184,7 @@ export default function InviteExperience({
   requirePersonalizedInvite = false,
   enableResponsiveOpeningVideo = true,
   previewMode = false,
+  previewOnlyRsvp = false,
   previewScrollFrame = false,
   forceSectionsVisible = false,
   forceEventsVisible = false,
@@ -215,6 +219,7 @@ export default function InviteExperience({
       requirePersonalizedInvite={requirePersonalizedInvite}
       enableResponsiveOpeningVideo={enableResponsiveOpeningVideo}
       previewMode={previewMode}
+      previewOnlyRsvp={previewOnlyRsvp}
       previewScrollFrame={previewScrollFrame}
       forceSectionsVisible={forceSectionsVisible}
       demoPreviewMode={demoPreviewMode}

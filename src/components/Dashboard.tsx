@@ -1,4 +1,4 @@
-import { Component, Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { Component, Fragment, lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import {
     Check,
     CheckCircle2,
@@ -14,7 +14,7 @@ import {
     Settings2,
     Users,
 } from 'lucide-react';
-import InviteExperience from './InviteExperience';
+const DashboardDevicePreview = lazy(() => import('./DashboardDevicePreview'));
 import OpeningRevealScrollPrompt from './OpeningRevealScrollPrompt';
 import { EventSection as Theme1EventPreviewSection } from './Section3';
 import Section2 from './Section2';
@@ -5604,26 +5604,17 @@ export default function Dashboard({
                         </div>
                         <p className="dashboard-note">This preview loads the complete guest experience with all events visible.</p>
                         {previewError && <p className="dashboard-error-message">{previewError}</p>}
-                        <div className="dashboard-preview-frame">
-                            <DashboardPreviewErrorBoundary
-                                resetKey={previewKey}
-                                onError={(error) => {
-                                    console.error('Preview render failed:', error);
-                                    setPreviewError('Could not load preview. Please refresh or try again.');
-                                }}
-                            >
-                                <InviteExperience
-                                    key={previewKey}
-                                    data={weddingData}
-                                    embedded
-                                    guest={previewGuest}
-                                    visibleEvents={weddingData.events}
-                                    personalizedInviteMode
-                                    enableResponsiveOpeningVideo={false}
-                                    forceEventsVisible
-                                />
-                            </DashboardPreviewErrorBoundary>
-                        </div>
+                        <DashboardPreviewErrorBoundary
+                            resetKey={previewKey}
+                            onError={(error) => {
+                                console.error('Preview render failed:', error);
+                                setPreviewError('Could not load preview. Please refresh or try again.');
+                            }}
+                        >
+                            <Suspense fallback={<p role="status">Loading device preview…</p>}>
+                                <DashboardDevicePreview data={weddingData} guest={previewGuest} revision={previewRefreshNonce} />
+                            </Suspense>
+                        </DashboardPreviewErrorBoundary>
                     </div>
                 )}
             </section>

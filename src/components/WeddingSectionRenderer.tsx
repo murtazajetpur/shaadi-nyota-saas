@@ -20,6 +20,7 @@ interface ClassicWeddingSectionRendererProps {
   showStoryScrollPrompt?: boolean;
   hidePublicRsvpPrompt?: boolean;
   openInvitation?: PublicOpenInvitation;
+  previewOnlyRsvp?: boolean;
 }
 
 interface RenderSectionContext {
@@ -30,6 +31,7 @@ interface RenderSectionContext {
   personalizedInviteMode: boolean;
   showStoryScrollPrompt: boolean;
   openInvitation?: PublicOpenInvitation;
+  previewOnlyRsvp?: boolean;
 }
 
 const renderStorySection = (section: WeddingSectionConfig, { data, showStoryScrollPrompt }: RenderSectionContext) => {
@@ -50,7 +52,7 @@ const renderEventsSection = (section: WeddingSectionConfig, { data, events, gues
 
 const renderRsvpSection = (
   section: WeddingSectionConfig,
-  { data, events, weddingId, guest, personalizedInviteMode, openInvitation }: RenderSectionContext,
+  { data, events, weddingId, guest, personalizedInviteMode, openInvitation, previewOnlyRsvp }: RenderSectionContext,
 ) => {
   if (openInvitation) {
     return (
@@ -73,6 +75,7 @@ const renderRsvpSection = (
       events={events}
       guest={guest}
       personalizedInviteMode={personalizedInviteMode}
+      previewOnly={previewOnlyRsvp}
     />
   );
 };
@@ -91,6 +94,7 @@ export default function WeddingSectionRenderer({
   showStoryScrollPrompt = false,
   hidePublicRsvpPrompt = false,
   openInvitation,
+  previewOnlyRsvp,
 }: ClassicWeddingSectionRendererProps) {
   const enabledSections = sections
     .filter((section) => section.enabled && section.type !== 'opening' && section.type !== 'reveal')
@@ -103,6 +107,7 @@ export default function WeddingSectionRenderer({
     personalizedInviteMode,
     showStoryScrollPrompt,
     openInvitation,
+    previewOnlyRsvp,
   };
 
   return (
