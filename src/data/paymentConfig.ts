@@ -131,3 +131,11 @@ export const buildRsvpUpgradeWhatsAppUrl = (context?: PaymentWhatsAppContext) =>
     ...buildWeddingContextLines(context),
   ].join('\n')
 );
+
+export const buildDowngradeWhatsAppUrl = (context?: PaymentWhatsAppContext) => buildPaymentWhatsAppUrl(
+  [
+    'Hi Shaadi Nyota team, I would like to request a downgrade from Pro to Basic.',
+    '',
+    ...buildWeddingContextLines(context),
+  ].join('\n')
+);

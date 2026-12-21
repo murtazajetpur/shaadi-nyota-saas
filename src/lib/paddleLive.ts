@@ -30,6 +30,7 @@ export type PaddleDashboardState = {
   wedding: WeddingControls;
   dashboardPath: string;
   checkoutPath?: string;
+  canChangePlan?: boolean;
 };
 export type PaddleCheckoutState = {
   payment: PaddlePayment;
@@ -43,18 +44,28 @@ export const paddleLiveEnabled = import.meta.env.VITE_PADDLE_LIVE_ENABLED === 't
 export const formatPaddleAmount = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount / 100);
 
-async function requestPayment<T>(query: URLSearchParams, token: string, purpose?: PaddlePurpose, signal?: AbortSignal, discountCode?: string, restartTransactionId?: string): Promise<T | null> {
+type PaymentAction = { purpose: PaddlePurpose; discountCode?: string; restartTransactionId?: string } | { action: 'change_plan'; packageType: 'basic' | 'rsvp' };
+
+class PaymentRequestError extends Error {
+  readonly code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function requestPayment<T>(query: URLSearchParams, token: string, action?: PaymentAction, signal?: AbortSignal): Promise<T | null> {
   const response = await fetch('/api/paddle-live?' + query, {
-    method: purpose ? 'POST' : 'GET',
+    method: action ? 'POST' : 'GET',
     cache: 'no-store',
     signal,
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    ...(purpose ? { body: JSON.stringify({ purpose, discountCode, restartTransactionId }) } : {}),
+    ...(action ? { body: JSON.stringify(action) } : {}),
   });
-  if (!purpose && response.status === 404) return null;
+  if (!action && response.status === 404) return null;
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
-    throw new Error(typeof data?.error === 'string' ? data.error : 'Could not verify the payment. Try refreshing its status.');
+    throw new PaymentRequestError(typeof data?.error === 'string' ? data.error : 'Could not verify the payment. Try refreshing its status.', data?.code);
   }
   return data as T;
 }
@@ -63,7 +74,7 @@ export function getCheckoutState(transactionId: string, token: string, signal?: 
   return requestPayment<PaddleCheckoutState>(new URLSearchParams({ transactionId }), token, undefined, signal);
 }
 
-type DashboardResult = { scope: string; data: PaddleDashboardState | null; error: string };
+type DashboardResult = { scope: string; data: PaddleDashboardState | null; error: string; errorCode?: string; errorPurpose?: PaddlePurpose };
 export function useLivePaddlePayment(weddingId?: string, token?: string) {
   const scope = paddleLiveEnabled && weddingId && token ? weddingId + ':' + token : '';
   const [result, setResult] = useState<DashboardResult | null>(null);
@@ -100,13 +111,13 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
     return () => { window.clearInterval(timer); window.clearTimeout(stop); };
   }, [scope, pending, refresh]);
 
-  async function openCheckout(purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string) {
+  async function submitAction(action: PaymentAction) {
     if (!scope || !weddingId || !token || requestLock.current) return;
     requestLock.current = true;
     setBusy(true);
     const version = ++revision.current;
     try {
-      const data = await requestPayment<PaddleDashboardState>(new URLSearchParams({ weddingId }), token, purpose, undefined, discountCode, restartTransactionId);
+      const data = await requestPayment<PaddleDashboardState>(new URLSearchParams({ weddingId }), token, action);
       if (version !== revision.current) return;
       setResult({ scope, data, error: '' });
       if (data?.checkoutPath && /^\/checkout\?_ptxn=txn_[a-z0-9]{26}$/.test(data.checkoutPath)) {
@@ -114,7 +125,8 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
       }
     } catch (error) {
       if (version === revision.current) {
-        setResult(previous => ({ scope, data: previous?.scope === scope ? previous.data : null, error: error instanceof Error ? error.message : 'Could not open checkout.' }));
+        setResult(previous => ({ scope, data: previous?.scope === scope ? previous.data : null, error: error instanceof Error ? error.message : 'Could not open checkout.',
+          errorCode: error instanceof PaymentRequestError ? error.code : undefined, errorPurpose: 'purpose' in action ? action.purpose : undefined }));
       }
     } finally {
       requestLock.current = false;
@@ -122,7 +134,13 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
     }
   }
 
-  return { data: scope ? current?.data ?? null : null, checking: Boolean(scope && !current), error: scope ? current?.error ?? '' : '', busy, openCheckout, refresh };
+  const openCheckout = (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string) =>
+    submitAction({ purpose, discountCode, restartTransactionId });
+  const changePlan = (packageType: 'basic' | 'rsvp') => submitAction({ action: 'change_plan', packageType });
+  const clearError = () => setResult(previous => previous?.scope === scope ? { ...previous, error: '', errorCode: undefined, errorPurpose: undefined } : previous);
+
+  return { data: scope ? current?.data ?? null : null, checking: Boolean(scope && !current), error: scope ? current?.error ?? '' : '',
+    errorCode: current?.errorCode, errorPurpose: current?.errorPurpose, clearError, busy, openCheckout, changePlan, refresh };
 }
 
 type LivePaddle = {
