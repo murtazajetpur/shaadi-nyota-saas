@@ -4378,6 +4378,7 @@ export default function Dashboard({
                                                 <PaddleLivePayment key={payment.purpose + ':' + payment.amount} payment={payment} busy={paddle.busy}
                                                     error={paddle.errorPurpose && paddle.errorPurpose !== payment.purpose ? '' : paddle.error}
                                                     errorCode={paddle.errorPurpose === payment.purpose ? paddle.errorCode : undefined}
+                                                    restrictedTest={paddle.data?.restrictedTest}
                                                     clearError={paddle.clearError} hasUnsavedChanges={hasUnsavedChanges || isSavingDashboard}
                                                     openCheckout={paddle.openCheckout} refresh={paddle.refresh} />
                                             ))}

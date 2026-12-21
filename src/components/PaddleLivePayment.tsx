@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { formatPaddleAmount, type PaddlePayment, type PaddlePurpose } from '../lib/paddleLive';
 
 export default function PaddleLivePayment({
-  payment, busy, error, errorCode, clearError, hasUnsavedChanges, openCheckout, refresh,
+  payment, busy, error, errorCode, clearError, restrictedTest, hasUnsavedChanges, openCheckout, refresh,
 }: {
   payment: PaddlePayment;
   busy: boolean;
   error: string;
   errorCode?: string;
+  restrictedTest?: boolean;
   clearError: () => void;
   hasUnsavedChanges: boolean;
   openCheckout: (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string) => Promise<void>;
@@ -27,7 +28,7 @@ export default function PaddleLivePayment({
     <section className="manual-payment-card" aria-label={upgrade ? 'Pro upgrade' : 'Online payment'}>
       <div className="manual-payment-header">
         <div>
-          <span className="manual-payment-eyebrow">Online payment · restricted test</span>
+          <span className="manual-payment-eyebrow">Online payment{restrictedTest ? ' · restricted test' : ''}</span>
           <h3>{upgrade ? 'Upgrade to Pro' : plan + ' wedding website'}</h3>
         </div>
         <strong role="status">{verified ? 'Payment verified' : review ? 'Payment review required' : pending ? 'Confirmation pending' : formatPaddleAmount(total)}</strong>

@@ -44,6 +44,7 @@ export function readLiveCheckoutConfig(env) {
   const prices = { basic: env.PADDLE_LIVE_BASIC_PRICE_ID, rsvp: env.PADDLE_LIVE_PRO_PRICE_ID, upgrade: env.PADDLE_LIVE_UPGRADE_PRICE_ID };
   const clientToken = env.PADDLE_LIVE_CLIENT_TOKEN;
   const zeroCost = env.PADDLE_LIVE_TEST_ZERO_COST ?? 'true';
+  const publicEnabled = env.PADDLE_LIVE_PUBLIC_ENABLED === 'true';
   const promoCode = env.PADDLE_LIVE_PROMO_CODE?.trim().toUpperCase();
   const promoId = env.PADDLE_LIVE_PROMO_DISCOUNT_ID;
   const promoAmount = Number(env.PADDLE_LIVE_PROMO_AMOUNT_MINOR ?? '200000');
@@ -57,10 +58,10 @@ export function readLiveCheckoutConfig(env) {
   const validPromoWeddings = promoWeddings.every(id => uuidPattern.test(id)) ? promoWeddings : [];
   allowed.push(...validPromoWeddings);
   if (!config?.apiKey || env.PADDLE_LIVE_ENABLED !== 'true' || !clientToken?.startsWith('live_')
-    || !allowed.length || allowed.some(id => !uuidPattern.test(id))
+    || (!publicEnabled && !allowed.length) || allowed.some(id => !uuidPattern.test(id))
     || !Object.values(prices).every(id => pricePattern.test(id ?? '')) || new Set(Object.values(prices)).size !== 3
     || !['true', 'false'].includes(zeroCost)) return null;
-  return { ...config, clientToken, prices, weddingIds: new Set(allowed), zeroCost: zeroCost === 'true', promo: zeroCost === 'false' ? promo : null,
+  return { ...config, clientToken, prices, weddingIds: new Set(allowed), publicEnabled, publicPromo: promo, zeroCost: zeroCost === 'true', promo: zeroCost === 'false' ? promo : null,
     promoTest: validPromoWeddings.length ? { weddingIds: new Set(validPromoWeddings), ...promo } : null };
 }
 
@@ -138,7 +139,7 @@ class InvalidDiscountError extends Error {}
 
 class CatalogPriceError extends Error {
   constructor(amount) {
-    super('The Paddle price must be active, one-time, in INR, and include tax at ₹' + (amount / 100).toLocaleString('en-IN') + '.');
+    super('The Paddle price must be active, one-time, in INR, limit quantity to one, and include tax at ₹' + (amount / 100).toLocaleString('en-IN') + '.');
   }
 }
 
@@ -165,6 +166,7 @@ function timestamp(value) {
 export function validCatalogPrice(price, expectedId, amount) {
   return price?.id === expectedId && price.status === 'active'
     && price.billing_cycle === null && price.tax_mode === 'internal'
+    && price.quantity?.minimum === 1 && price.quantity?.maximum === 1
     && price.unit_price?.currency_code === 'INR' && minorAmount(price.unit_price?.amount) === amount
     && !(price.unit_price_overrides ?? []).some(override =>
       override.unit_price?.currency_code !== 'INR' || minorAmount(override.unit_price?.amount) !== amount);
@@ -349,7 +351,7 @@ export function makeLiveCheckoutHandler({
     const requestedWedding = query.get('weddingId')?.toLowerCase();
     const transactionId = query.get('transactionId');
     if ((requestedWedding && transactionId) || (!requestedWedding && !transactionId)
-      || (requestedWedding && !config.weddingIds.has(requestedWedding))
+      || (requestedWedding && (!uuidPattern.test(requestedWedding) || (!config.publicEnabled && !config.weddingIds.has(requestedWedding))))
       || (transactionId && (!transactionPattern.test(transactionId) || request.method !== 'GET'))
       || !request.headers.get('authorization')?.match(/^Bearer \S+$/i)) {
       return json({ error: 'Online checkout is unavailable.' }, 404);
@@ -359,8 +361,10 @@ export function makeLiveCheckoutHandler({
       const linked = transactionId ? await ledger.findTransaction(transactionId) : null;
       if (transactionId && !linked) return json({ error: 'Checkout link unavailable.' }, 404);
       const weddingId = requestedWedding || linked.wedding_id;
-      if (!config.weddingIds.has(weddingId)) return json({ error: 'Online checkout is unavailable.' }, 404);
+      if (!config.publicEnabled && !config.weddingIds.has(weddingId)) return json({ error: 'Online checkout is unavailable.' }, 404);
       const dedicatedPromo = config.promoTest?.weddingIds.has(weddingId);
+      const restrictedTest = config.weddingIds.has(weddingId);
+      if (!restrictedTest) config = { ...config, zeroCost: false, promo: config.publicPromo };
       if (dedicatedPromo) config = { ...config, zeroCost: false, promo: config.promoTest.code ? config.promoTest : null };
       let access = await getAccess(request, config, weddingId);
       if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
@@ -453,7 +457,7 @@ export function makeLiveCheckoutHandler({
       return json({
         purchase: viewPayment(purchase, access.wedding, 'purchase', config, adjustments),
         upgrade: purchase?.state === 'review' && !upgrade ? null : viewPayment(upgrade, access.wedding, 'upgrade', config, adjustments),
-        wedding: controls(access.wedding), dashboardPath: dashboardPath(access), checkoutPath,
+        wedding: controls(access.wedding), dashboardPath: dashboardPath(access), checkoutPath, restrictedTest,
         canChangePlan: isEligible(access.wedding, 'purchase') && !access.wedding.published_at
           && ![purchase, upgrade].some(row => row && currentStates.includes(row.state)),
       });

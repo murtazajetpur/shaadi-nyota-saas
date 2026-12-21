@@ -33,7 +33,7 @@ const sign = (payload, time = Date.now()) => {
 const makeEvent = (event_type, data, date = new Date()) => ({ event_id: id('evt_'), event_type, occurred_at: date.toISOString(), data });
 const price = (priceId, amount) => ({
   id: priceId, status: 'active', billing_cycle: null, tax_mode: 'internal',
-  unit_price: { currency_code: 'INR', amount: String(amount) }, unit_price_overrides: [],
+  unit_price: { currency_code: 'INR', amount: String(amount) }, unit_price_overrides: [], quantity: { minimum:1, maximum:1 },
 });
 
 test('live checkout requires production, separate live secrets and explicit test wedding IDs; webhook remains available if checkout is stopped', () => {
@@ -57,6 +57,7 @@ test('live checkout requires production, separate live secrets and explicit test
   assert.ok(readLiveWebhookConfig({ ...env, PADDLE_LIVE_ENABLED: 'false', PADDLE_LIVE_TEST_WEDDING_IDS: '', PADDLE_LIVE_API_KEY: '' }));
   assert.equal(readLiveWebhookConfig({ ...env, VERCEL_ENV: 'preview' }), null);
   assert.equal(validCatalogPrice(price(basicPrice,100000),basicPrice,100000),true);
+  assert.equal(validCatalogPrice({...price(basicPrice,100000),quantity:{minimum:1,maximum:100}},basicPrice,100000),false);
   assert.equal(validCatalogPrice({...price(basicPrice,100000),tax_mode:'external'},basicPrice,100000),false);
   assert.equal(validCatalogPrice(price(basicPrice,500000),basicPrice,100000),false);
   const event = makeEvent('transaction.completed', { id: id('txn_') });
@@ -64,6 +65,27 @@ test('live checkout requires production, separate live secrets and explicit test
   assert.equal(hasValidPaddleSignature(Buffer.from(raw),signature,secret),true);
   assert.equal(hasValidPaddleSignature(Buffer.from(raw+' '),signature,secret),false);
   assert.equal(hasValidPaddleSignature(Buffer.from(raw),signature,secret,Date.now()+120000),false);
+});
+
+test('explicit public rollout always uses normal prices for weddings outside the test allowlist', async () => {
+  const pilot = randomUUID();
+  const ordinary = randomUUID();
+  const owner = randomUUID();
+  const config = readLiveCheckoutConfig({...env, PADDLE_LIVE_PUBLIC_ENABLED:'true', PADDLE_LIVE_TEST_WEDDING_IDS:pilot});
+  const handler = makeLiveCheckoutHandler({
+    getConfig:()=>config, getLedger:()=>({list:async()=>[],adjustments:async()=>[]}),
+    getAccess:async(request,_,weddingId)=>request.headers.get('authorization')==='Bearer '+owner
+      ? { wedding:{ id:weddingId,owner_id:owner,package_type:'basic',status:'draft',payment_status:'unpaid' },operatorId:owner } : null,
+  });
+  const get = (weddingId, token=owner) => handler(new Request('https://test.invalid/api/paddle-live?weddingId='+weddingId,
+    {headers:{Authorization:'Bearer '+token}}));
+  assert.equal((await (await get(pilot)).json()).purchase.zeroCost,true);
+  const real = await (await get(ordinary)).json();
+  assert.equal(real.purchase.zeroCost,false);
+  assert.equal(real.restrictedTest,false);
+  assert.equal(real.purchase.amount,100000);
+  assert.equal((await get(ordinary,'wrong')).status,403);
+  assert.equal((await get('invalid')).status,404);
 });
 
 test('paid Pro pilot allows blank or valid discount codes and can safely restart an unpaid checkout', async () => {

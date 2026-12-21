@@ -31,6 +31,7 @@ export type PaddleDashboardState = {
   dashboardPath: string;
   checkoutPath?: string;
   canChangePlan?: boolean;
+  restrictedTest?: boolean;
 };
 export type PaddleCheckoutState = {
   payment: PaddlePayment;

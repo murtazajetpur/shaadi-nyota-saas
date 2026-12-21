@@ -166,11 +166,11 @@ const faqs = [
   ['Can guests RSVP online?', 'Yes. RSVP is included in the Pro plan with event-wise responses, guest list management, and dashboard tracking.'],
   ['Can I invite different guests to different events?', 'Yes. With the Pro plan, each guest or family can be invited to the exact events you choose.'],
   ['Can I manage guests from the dashboard?', 'Yes. The Pro plan includes guest list management, personalized links, RSVP summaries, and export-ready data.'],
-  ['Can I see a preview before paying?', 'Yes. You can build and review your wedding website before requesting payment verification.'],
+  ['Can I see a preview before paying?', 'Yes. You can build and review your wedding website before paying.'],
   ['Can I use my own photos or visuals?', 'Yes. You can choose from presets and use supported upload flows where available in the builder.'],
   ['Can I update details later?', 'Yes. You can update event details and content from the dashboard, then save the latest version.'],
   ['Is this suitable for Indian wedding functions?', 'Yes. Shaadi Nyota is designed around Haldi, Mehendi, Sangeet, wedding, reception, and custom celebrations.'],
-  ['How does payment work?', 'Payment is handled manually. After payment, request verification from your dashboard.'],
+  ['How does payment work?', 'Your dashboard shows the available payment options. Once payment is verified, your wedding website can go live.'],
 ];
 
 const contactUrl = buildPaymentWhatsAppUrl(
@@ -408,7 +408,7 @@ export default function MarketingHome() {
           </article>
         </div>
         <p className="pricing-note">
-          Build and preview first. When ready, submit your payment for verification so your site can go live.
+          Build and preview first. When ready, complete your payment from your dashboard to activate your wedding website.
         </p>
       </section>
 
