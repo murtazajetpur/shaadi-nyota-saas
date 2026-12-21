@@ -57,12 +57,20 @@ export function readLiveCheckoutConfig(env) {
     .filter(Boolean).join(',').split(',').map(id => id.trim().toLowerCase()).filter(Boolean);
   const validPromoWeddings = promoWeddings.every(id => uuidPattern.test(id)) ? promoWeddings : [];
   allowed.push(...validPromoWeddings);
+  const upiWeddingId = env.PADDLE_LIVE_UPI_TEST_WEDDING_ID?.trim().toLowerCase();
+  const upiDiscountId = env.PADDLE_LIVE_UPI_TEST_DISCOUNT_ID?.trim();
+  // Only a previously allowlisted wedding may use this single-redemption test.
+  const upiTest = allowed.includes(upiWeddingId) && uuidPattern.test(upiWeddingId ?? '')
+    && discountPattern.test(upiDiscountId ?? '') && upiDiscountId !== promoId
+    && promoCode !== 'UPITEST60'
+    ? { weddingId: upiWeddingId, code: 'UPITEST60', id: upiDiscountId, total: 6000, limit: 1 }
+    : null;
   if (!config?.apiKey || env.PADDLE_LIVE_ENABLED !== 'true' || !clientToken?.startsWith('live_')
     || (!publicEnabled && !allowed.length) || allowed.some(id => !uuidPattern.test(id))
     || !Object.values(prices).every(id => pricePattern.test(id ?? '')) || new Set(Object.values(prices)).size !== 3
     || !['true', 'false'].includes(zeroCost)) return null;
   return { ...config, clientToken, prices, weddingIds: new Set(allowed), publicEnabled, publicPromo: promo, zeroCost: zeroCost === 'true', promo: zeroCost === 'false' ? promo : null,
-    promoTest: validPromoWeddings.length ? { weddingIds: new Set(validPromoWeddings), ...promo } : null };
+    promoTest: validPromoWeddings.length ? { weddingIds: new Set(validPromoWeddings), ...promo } : null, upiTest };
 }
 
 export function connectLiveLedger(config) {
@@ -366,6 +374,8 @@ export function makeLiveCheckoutHandler({
       const restrictedTest = config.weddingIds.has(weddingId);
       if (!restrictedTest) config = { ...config, zeroCost: false, promo: config.publicPromo };
       if (dedicatedPromo) config = { ...config, zeroCost: false, promo: config.promoTest.code ? config.promoTest : null };
+      const upiTest = config.upiTest?.weddingId === weddingId && restrictedTest ? config.upiTest : null;
+      if (upiTest) config = { ...config, zeroCost: false };
       let access = await getAccess(request, config, weddingId);
       if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
       if (linked) {
@@ -412,7 +422,8 @@ export function makeLiveCheckoutHandler({
           if (!isEligible(access.wedding, kind)) return json({ error: 'This wedding is no longer eligible for checkout.' }, 409);
           const code = typeof body.discountCode === 'string' ? body.discountCode.trim().toUpperCase() : '';
           if (body.discountCode != null && typeof body.discountCode !== 'string') return json({ error: 'Enter a valid discount code.', code: 'invalid_discount' }, 400);
-          if (code && (config.zeroCost || !config.promo || config.promo.code !== code || kind !== 'purchase' || access.wedding.package_type !== 'rsvp')) {
+          const discount = [config.promo, upiTest].find(candidate => candidate?.code === code);
+          if (code && (config.zeroCost || !discount || kind !== 'purchase' || access.wedding.package_type !== 'rsvp')) {
             return json({ error: 'This discount code is invalid or unavailable for this plan.', code: 'invalid_discount' }, 400);
           }
           let next;
@@ -441,7 +452,7 @@ export function makeLiveCheckoutHandler({
               if (next.state !== 'canceled') return json({ error: 'Could not confirm the checkout was closed. Refresh its status.' }, 409);
             }
           } else {
-            next = await createOrResume(ledger, config, paddle, access.wedding, kind, previous, code ? config.promo : null);
+            next = await createOrResume(ledger, config, paddle, access.wedding, kind, previous, code ? discount : null);
           }
           if (kind === 'purchase') purchase = next; else upgrade = next;
           if (next?.state === 'completed') {
