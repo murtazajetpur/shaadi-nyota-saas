@@ -4,7 +4,8 @@ import type { SampleWeddingData } from '../data/sampleWeddingData';
 import { getOpeningRevealCrossfadeProgress } from '../data/openingReveal';
 import { useOpeningRevealVideoSrc } from '../hooks/useOpeningRevealVideoSrc';
 import OpeningRevealScrollPrompt from './OpeningRevealScrollPrompt';
-import { getOptimizedAssetPath } from '../data/assetRegistry';
+import { getOptimizedAssetPath, resolveAssetPath } from '../data/assetRegistry';
+import { getOpeningRevealPosterSrc } from '../data/openingRevealVideoVariants';
 
 interface HeroProps {
     hero: SampleWeddingData['hero'];
@@ -22,7 +23,8 @@ interface HeroProps {
 export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onHeroComplete, onSkipRevealProgress, audioElementId, enableResponsiveVideo = true, showScrollPrompt = false, previewMode = false }: HeroProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const responsiveVideoSrc = useOpeningRevealVideoSrc(hero.videoSrc);
-    const videoSrc = enableResponsiveVideo ? responsiveVideoSrc : hero.videoSrc;
+    const videoSrc = enableResponsiveVideo ? responsiveVideoSrc : resolveAssetPath(hero.videoSrc);
+    const posterSrc = getOpeningRevealPosterSrc(videoSrc, hero.posterSrc);
     const [isPlaying, setIsPlaying] = useState(false);
     const [ctaFadingOut, setCtaFadingOut] = useState(false);
     const [isVideoReady, setIsVideoReady] = useState(previewMode);
@@ -237,7 +239,7 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
                     webkit-playsinline="true"
                     className="hero-video"
                     preload="auto"
-                    poster={getOptimizedAssetPath(hero.posterSrc)}
+                    poster={posterSrc}
                     src={videoSrc}
                     onPlay={handleVideoPlay}
                     onTimeUpdate={checkTime}
@@ -257,14 +259,14 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
             {skipRevealImage && previewMode ? (
                 <img
                     className="hero-reveal-image"
-                    src={getOptimizedAssetPath(hero.posterSrc)}
+                    src={posterSrc}
                     alt="Opening reveal poster"
                     style={{ opacity: 1 }}
                 />
             ) : !skipRevealImage && (
                 <img
                     className="hero-reveal-image"
-                    src={getOptimizedAssetPath(hero.revealImageSrc || hero.posterSrc)}
+                    src={hero.revealImageSrc ? getOptimizedAssetPath(hero.revealImageSrc) : posterSrc}
                     alt={hero.revealImageAlt}
                     style={{ opacity: revealImageOpacity }}
                 />
@@ -273,7 +275,7 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
             {!previewMode && (
                 <div
                     className={`video-loading-overlay ${isVideoReady || videoUnavailable ? 'fade-out' : ''}`}
-                    style={{ backgroundImage: `url(${JSON.stringify(getOptimizedAssetPath(hero.posterSrc))})` }}
+                    style={{ backgroundImage: `url(${JSON.stringify(posterSrc)})` }}
                     onClick={handleTap}
                 />
             )}
