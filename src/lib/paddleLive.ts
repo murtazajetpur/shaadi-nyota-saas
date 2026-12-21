@@ -7,6 +7,8 @@ export type PaddlePayment = {
   state: 'available' | 'open' | 'pending' | 'verified' | 'review';
   amount: number;
   zeroCost: boolean;
+  discountAvailable?: boolean;
+  discountAmount?: number;
   transactionId?: string;
   paidAmount?: number;
   invoiceNumber?: string;
@@ -40,13 +42,13 @@ export const paddleLiveEnabled = import.meta.env.VITE_PADDLE_LIVE_ENABLED === 't
 export const formatPaddleAmount = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount / 100);
 
-async function requestPayment<T>(query: URLSearchParams, token: string, purpose?: PaddlePurpose, signal?: AbortSignal): Promise<T | null> {
+async function requestPayment<T>(query: URLSearchParams, token: string, purpose?: PaddlePurpose, signal?: AbortSignal, discountCode?: string): Promise<T | null> {
   const response = await fetch('/api/paddle-live?' + query, {
     method: purpose ? 'POST' : 'GET',
     cache: 'no-store',
     signal,
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    ...(purpose ? { body: JSON.stringify({ purpose }) } : {}),
+    ...(purpose ? { body: JSON.stringify({ purpose, discountCode }) } : {}),
   });
   if (!purpose && response.status === 404) return null;
   const data = await response.json().catch(() => null);
@@ -97,13 +99,13 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
     return () => { window.clearInterval(timer); window.clearTimeout(stop); };
   }, [scope, pending, refresh]);
 
-  async function openCheckout(purpose: PaddlePurpose) {
+  async function openCheckout(purpose: PaddlePurpose, discountCode?: string) {
     if (!scope || !weddingId || !token || requestLock.current) return;
     requestLock.current = true;
     setBusy(true);
     const version = ++revision.current;
     try {
-      const data = await requestPayment<PaddleDashboardState>(new URLSearchParams({ weddingId }), token, purpose);
+      const data = await requestPayment<PaddleDashboardState>(new URLSearchParams({ weddingId }), token, purpose, undefined, discountCode);
       if (version !== revision.current) return;
       setResult({ scope, data, error: '' });
       if (data?.checkoutPath && /^\/checkout\?_ptxn=txn_[a-z0-9]{26}$/.test(data.checkoutPath)) {

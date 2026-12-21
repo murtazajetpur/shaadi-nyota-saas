@@ -44,11 +44,17 @@ export function readLiveCheckoutConfig(env) {
   const prices = { basic: env.PADDLE_LIVE_BASIC_PRICE_ID, rsvp: env.PADDLE_LIVE_PRO_PRICE_ID, upgrade: env.PADDLE_LIVE_UPGRADE_PRICE_ID };
   const clientToken = env.PADDLE_LIVE_CLIENT_TOKEN;
   const zeroCost = env.PADDLE_LIVE_TEST_ZERO_COST ?? 'true';
+  const promoCode = env.PADDLE_LIVE_PROMO_CODE?.trim().toUpperCase();
+  const promoId = env.PADDLE_LIVE_PROMO_DISCOUNT_ID;
+  const promo = promoCode && discountPattern.test(promoId ?? '') ? { code: promoCode, id: promoId } : null;
+  const promoWedding = env.PADDLE_LIVE_PROMO_TEST_WEDDING_ID?.trim().toLowerCase();
+  if (promo && uuidPattern.test(promoWedding ?? '')) allowed.push(promoWedding);
   if (!config?.apiKey || env.PADDLE_LIVE_ENABLED !== 'true' || !clientToken?.startsWith('live_')
     || !allowed.length || allowed.some(id => !uuidPattern.test(id))
     || !Object.values(prices).every(id => pricePattern.test(id ?? '')) || new Set(Object.values(prices)).size !== 3
     || !['true', 'false'].includes(zeroCost)) return null;
-  return { ...config, clientToken, prices, weddingIds: new Set(allowed), zeroCost: zeroCost === 'true' };
+  return { ...config, clientToken, prices, weddingIds: new Set(allowed), zeroCost: zeroCost === 'true', promo: zeroCost === 'false' ? promo : null,
+    promoTest: promo && uuidPattern.test(promoWedding ?? '') ? { weddingId: promoWedding, ...promo } : null };
 }
 
 export function connectLiveLedger(config) {
@@ -84,9 +90,9 @@ export function createLiveLedger(db) {
         [weddingId]);
       return rows;
     },
-    async reserve(wedding, purpose, price, amount, zeroCost, requestId) {
-      const { rows } = await db.query('select shaadi_paddle_live.reserve_checkout($1,$2,$3,$4,$5,$6,$7,$8) as receipt',
-        [wedding.id, wedding.owner_id, wedding.package_type, purpose, price, amount, zeroCost, requestId]);
+    async reserve(wedding, purpose, price, amount, zeroCost, requestId, discountId = null) {
+      const { rows } = await db.query('select shaadi_paddle_live.reserve_checkout($1,$2,$3,$4,$5,$6,$7,$8,$9) as receipt',
+        [wedding.id, wedding.owner_id, wedding.package_type, purpose, price, amount, zeroCost, requestId, discountId]);
       return rows[0].receipt;
     },
     async reject(requestId) {
@@ -187,11 +193,11 @@ function transactionMatches(row, transaction) {
 }
 
 export function completedPaymentMatches(row, transaction) {
-  const expected = row.zero_cost_test ? 0 : row.catalog_amount;
+  const expected = row.zero_cost_test ? 0 : row.discount_id ? 300000 : row.catalog_amount;
   const totals = transaction.details?.totals;
   return transactionMatches(row, transaction)
     && transaction.status === 'completed'
-    && (row.zero_cost_test ? discountPattern.test(transaction.discount_id ?? '') : transaction.discount_id == null)
+    && (row.zero_cost_test ? discountPattern.test(transaction.discount_id ?? '') : (transaction.discount_id ?? null) === (row.discount_id ?? null))
     && totals?.currency_code === 'INR'
     && minorAmount(totals.total) === expected
     && minorAmount(totals.grand_total) === expected
@@ -213,6 +219,10 @@ async function observeTransaction(ledger, row, transaction, event = null) {
       ? ledger.observe(row, transaction, 'completed', event)
       : ledger.observe(row, transaction, 'review', event, 'payment_details_mismatch');
   }
+  if (row.discount_id && transaction.status !== 'canceled'
+    && (transaction.discount_id !== row.discount_id || minorAmount(transaction.details?.totals?.grand_total) !== 300000)) {
+    return ledger.observe(row, transaction, 'review', event, 'discount_mismatch');
+  }
   if (transaction.status === 'canceled') return ledger.observe(row, transaction, 'canceled', event);
   if (transaction.status === 'paid') return ledger.observe(row, transaction, 'processing', event);
   if (['draft','ready','past_due'].includes(transaction.status)) return ledger.observe(row, transaction, 'open', event);
@@ -224,11 +234,13 @@ function viewPayment(row, wedding, purpose, config, adjustments) {
   if (!row || ['failed','canceled'].includes(row.state)) {
     if (!eligible) return null;
     const catalog = purpose === 'upgrade' ? 'upgrade' : wedding.package_type;
-    return { purpose, state: 'available', amount: catalogAmounts[catalog], zeroCost: config.zeroCost };
+    return { purpose, state: 'available', amount: catalogAmounts[catalog], zeroCost: config.zeroCost,
+      discountAvailable: Boolean(config.promo && catalog === 'rsvp' && purpose === 'purchase') };
   }
   const history = adjustments.filter(adjustment => adjustment.transaction_id === row.transaction_id);
   const common = {
     purpose, amount: row.catalog_amount, zeroCost: row.zero_cost_test,
+    discountAmount: row.discount_id ? 200000 : undefined,
     transactionId: row.transaction_id ?? undefined, paidAmount: row.paid_amount ?? undefined,
     invoiceNumber: row.invoice_number ?? undefined, completedAt: row.completed_at ?? undefined,
     adjustments: history,
@@ -258,7 +270,7 @@ async function reconcile(ledger, config, paddle, row) {
   return observeTransaction(ledger, row, await paddle(config, '/transactions/' + row.transaction_id));
 }
 
-async function createOrResume(ledger, config, paddle, wedding, purpose, previous) {
+async function createOrResume(ledger, config, paddle, wedding, purpose, previous, discountId) {
   if (previous && currentStates.includes(previous.state)) return previous;
   if (!isEligible(wedding, purpose)) return previous;
   const choice = purpose === 'upgrade' ? 'upgrade' : wedding.package_type;
@@ -270,7 +282,7 @@ async function createOrResume(ledger, config, paddle, wedding, purpose, previous
     throw new CatalogPriceError(amount);
   }
   const requestId = randomUUID();
-  const row = await ledger.reserve(wedding, purpose, priceId, amount, config.zeroCost, requestId);
+  const row = await ledger.reserve(wedding, purpose, priceId, amount, config.zeroCost, requestId, discountId);
   if (row.request_id !== requestId) return row;
   let transaction;
   try {
@@ -281,7 +293,7 @@ async function createOrResume(ledger, config, paddle, wedding, purpose, previous
       custom_data: { source, wedding_id: wedding.id, request_id: requestId, purpose },
       checkout: { url: checkoutUrl },
       // A non-catalog discount belongs to this one authorized test transaction.
-      ...(config.zeroCost ? { discount: { description: 'Shaadi Nyota restricted live checkout test', type: 'percentage', amount: '100', recur: false } } : {}),
+      ...(config.zeroCost ? { discount: { description: 'Shaadi Nyota restricted live checkout test', type: 'percentage', amount: '100', recur: false } } : discountId ? { discount_id: discountId } : {}),
     });
   } catch (error) {
     // A network timeout or server error is ambiguous. A signed transaction.created
@@ -301,7 +313,7 @@ export function makeLiveCheckoutHandler({
   paddle = paddleRequest,
 } = {}) {
   return async request => {
-    const config = getConfig();
+    let config = getConfig();
     if (!config) return json({ error: 'Online checkout is unavailable.' }, 404);
     if (!['GET','POST'].includes(request.method)) return json({ error: 'Method not allowed.' }, 405);
     const query = new URL(request.url).searchParams;
@@ -319,6 +331,8 @@ export function makeLiveCheckoutHandler({
       if (transactionId && !linked) return json({ error: 'Checkout link unavailable.' }, 404);
       const weddingId = requestedWedding || linked.wedding_id;
       if (!config.weddingIds.has(weddingId)) return json({ error: 'Online checkout is unavailable.' }, 404);
+      const dedicatedPromo = config.promoTest?.weddingId === weddingId;
+      if (dedicatedPromo) config = { ...config, zeroCost: false, promo: config.promoTest, promoRequired: true };
       let access = await getAccess(request, config, weddingId);
       if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
       if (linked) {
@@ -351,7 +365,13 @@ export function makeLiveCheckoutHandler({
         }
         const previous = kind === 'purchase' ? purchase : upgrade;
         if (!isEligible(access.wedding, kind)) return json({ error: 'This wedding is no longer eligible for checkout.' }, 409);
-        const next = await createOrResume(ledger, config, paddle, access.wedding, kind, previous);
+        const code = typeof body.discountCode === 'string' ? body.discountCode.trim().toUpperCase() : '';
+        if (body.discountCode != null && typeof body.discountCode !== 'string') return json({ error: 'Enter a valid discount code.' }, 400);
+        if (code && (!config.promo || config.promo.code !== code || kind !== 'purchase' || access.wedding.package_type !== 'rsvp')) {
+          return json({ error: 'This discount code is invalid or unavailable for this plan.' }, 400);
+        }
+        if (config.promoRequired && (!previous || !currentStates.includes(previous.state)) && !code) return json({ error: 'Enter the launch discount code to start this test checkout.' }, 400);
+        const next = await createOrResume(ledger, config, paddle, access.wedding, kind, previous, code ? config.promo.id : null);
         if (kind === 'purchase') purchase = next; else upgrade = next;
         if (next?.state === 'completed') {
           access = await getAccess(request, config, weddingId);
@@ -370,6 +390,8 @@ export function makeLiveCheckoutHandler({
     } catch (error) {
       console.error('Paddle live checkout action failed:', error instanceof Error ? error.name : 'unknown');
       if (error instanceof CatalogPriceError) return json({ error: error.message }, 409);
+      if (error?.code === 'P0003') return json({ error: 'The launch discount has reached its redemption limit.' }, 409);
+      if (error instanceof PaddleRequestError && [400,422].includes(error.status)) return json({ error: 'Checkout could not be created. Check the discount code and try again.' }, 409);
       return json({ error: 'Could not verify the online payment. Check the payment status before retrying.' }, 503);
     }
   };

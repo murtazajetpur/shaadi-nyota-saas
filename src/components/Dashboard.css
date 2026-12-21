@@ -331,6 +331,27 @@
     background: #fbf6ee;
 }
 
+.paddle-discount-field {
+    display: grid;
+    gap: 6px;
+    max-width: 320px;
+    font-weight: 600;
+}
+
+.paddle-discount-field input {
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid #d9d2cc;
+    border-radius: 6px;
+    background: #fff;
+    font: inherit;
+}
+
+.paddle-discount-field small {
+    color: #6b6b6b;
+    font-weight: 400;
+}
+
 .manual-payment-note {
     color: #8a5d12;
     font-size: 0.86rem;

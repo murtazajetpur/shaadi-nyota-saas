@@ -39,6 +39,12 @@ const price = (priceId, amount) => ({
 test('live checkout requires production, separate live secrets and explicit test wedding IDs; webhook remains available if checkout is stopped', () => {
   assert.equal(readLiveCheckoutConfig(env).zeroCost, true);
   assert.equal(readLiveCheckoutConfig({ ...env, PADDLE_LIVE_TEST_ZERO_COST: 'false' }).zeroCost, false);
+  const promoWedding=randomUUID();
+  const promoConfig=readLiveCheckoutConfig({...env,PADDLE_LIVE_PROMO_CODE:'SHAADI2000',PADDLE_LIVE_PROMO_DISCOUNT_ID:id('dsc_'),PADDLE_LIVE_PROMO_TEST_WEDDING_ID:promoWedding});
+  assert.equal(promoConfig.zeroCost,true);
+  assert.ok(promoConfig.weddingIds.has(promoWedding));
+  assert.equal(promoConfig.promo,null);
+  assert.equal(promoConfig.promoTest.weddingId,promoWedding);
   for (const overrides of [
     { VERCEL_ENV: 'preview' }, { PADDLE_LIVE_ENABLED: 'false' }, { PADDLE_LIVE_TEST_WEDDING_IDS: '' },
     { PADDLE_LIVE_TEST_WEDDING_IDS: 'all' }, { PADDLE_LIVE_API_KEY: 'pdl_sdbx_apikey_example' },
@@ -69,6 +75,7 @@ test('private payment ledger and signed live payment flow fulfill only the reser
   }};
   const ledger=createLiveLedger(dedicated);
   const config = {...readLiveCheckoutConfig(env),weddingIds:new Set()};
+  const promoId=id('dsc_');
   const mockTransactions=new Map();
   const catalog=new Map([[basicPrice,price(basicPrice,100000)],[proPrice,price(proPrice,500000)],[upgradePrice,price(upgradePrice,400000)]]);
   let calls=0, interrupt=false;
@@ -80,8 +87,8 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     const selected=catalog.get(body.items[0].price_id);
     const transaction={
       id:id('txn_'), status:'draft', currency_code:'INR', collection_mode:'automatic', subscription_id:null,
-      custom_data:body.custom_data, items:[{quantity:1,price:selected}], discount_id:body.discount ? id('dsc_') : null,
-      details:{totals:{currency_code:'INR',total:body.discount?'0':selected.unit_price.amount,grand_total:body.discount?'0':selected.unit_price.amount,balance:'0'}},
+      custom_data:body.custom_data, items:[{quantity:1,price:selected}], discount_id:body.discount ? id('dsc_') : body.discount_id ?? null,
+      details:{totals:{currency_code:'INR',total:body.discount?'0':body.discount_id?'300000':selected.unit_price.amount,grand_total:body.discount?'0':body.discount_id?'300000':selected.unit_price.amount,balance:'0'}},
       payments:[], updated_at:new Date().toISOString(),
     };
     mockTransactions.set(transaction.id,transaction);
@@ -96,9 +103,9 @@ test('private payment ledger and signed live payment flow fulfill only the reser
   };
   const handler=makeLiveCheckoutHandler({getConfig:()=>config,getLedger:()=>ledger,getAccess,paddle});
   const webhook=makeLiveWebhook({getConfig:()=>({webhookSecret:secret,apiKey:'live_test'}),getLedger:()=>ledger,paddle});
-  const request=(weddingId,owner,purpose) => handler(new Request('https://test.invalid/api/paddle-live?weddingId='+weddingId,{
+  const request=(weddingId,owner,purpose,discountCode) => handler(new Request('https://test.invalid/api/paddle-live?weddingId='+weddingId,{
     method:purpose?'POST':'GET',headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json'},
-    ...(purpose?{body:JSON.stringify({purpose})}:{}),
+    ...(purpose?{body:JSON.stringify({purpose,discountCode})}:{}),
   }));
   const checkout=(transactionId,owner)=>handler(new Request('https://test.invalid/api/paddle-live?transactionId='+transactionId,{headers:{Authorization:'Bearer '+owner}}));
   const deliver=async (event,valid=true)=>{
@@ -110,7 +117,7 @@ test('private payment ledger and signed live payment flow fulfill only the reser
   const complete = (txn) => {
     txn.status='completed'; txn.updated_at=new Date().toISOString();
     txn.invoice_number='test-invoice';
-    if(!txn.discount_id) txn.payments=[{status:'captured',method_details:{type:'upi'}}];
+    if(!txn.discount_id || txn.discount_id===promoId) txn.payments=[{status:'captured',method_details:{type:'upi'}}];
     return makeEvent('transaction.completed',txn);
   };
   const weddingRow=async weddingId=>(await db.query('select * from public.weddings where id=$1',[weddingId])).rows[0];
@@ -144,6 +151,8 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     const manualSnapshot=await weddingRow(manual.id);
     const migration=await sql('add_paddle_live_payments.sql');
     await db.query(migration);await db.query(migration);
+    const discountMigration=await sql('add_paddle_live_launch_discount.sql');
+    await db.query(discountMigration);await db.query(discountMigration);
     assert.deepEqual(await weddingRow(manual.id),manualSnapshot);
     assert.equal((await db.query("select has_table_privilege('shaadi_paddle_live','public.weddings','UPDATE') as allowed")).rows[0].allowed,false);
     assert.equal((await db.query("select has_schema_privilege('authenticated','shaadi_paddle_live','USAGE') as allowed")).rows[0].allowed,false);
@@ -267,6 +276,41 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     assert.equal((await deliver(complete(conflictTxn))).status,200);
     assert.deepEqual(await weddingRow(conflict.id),independentlyPaid);
     assert.equal((await ledger.list(conflict.id))[0].state,'review');
+    const discounted=await createWedding('rsvp');
+    config.zeroCost=true;
+    config.promo=null;
+    config.promoTest={weddingId:discounted.id,code:'SHAADI2000',id:promoId};
+    assert.equal((await request(discounted.id,discounted.owner,'purchase')).status,400);
+    const discountBasic=await createWedding('basic');
+    assert.equal((await request(discounted.id,discounted.owner,'purchase','WRONG')).status,400);
+    assert.equal((await request(discountBasic.id,discountBasic.owner,'purchase','SHAADI2000')).status,400);
+    assert.equal((await ledger.list(discounted.id)).length,0);
+    const promoResult=await request(discounted.id,discounted.owner,'purchase','shaadi2000');
+    assert.equal(promoResult.status,200);
+    assert.equal((await promoResult.json()).purchase.discountAmount,200000);
+    const [promoReceipt]=await ledger.list(discounted.id);
+    assert.equal(promoReceipt.discount_id,promoId);
+    assert.equal(promoReceipt.catalog_amount,500000);
+    const promoTxn=mockTransactions.get(promoReceipt.transaction_id);
+    assert.equal(promoTxn.details.totals.grand_total,'300000');
+    const promoDone=complete(promoTxn);
+    assert.equal(completedPaymentMatches(promoReceipt,promoTxn),true);
+    assert.equal(completedPaymentMatches(promoReceipt,{...promoTxn,discount_id:id('dsc_')}),false);
+    assert.equal(completedPaymentMatches(promoReceipt,{...promoTxn,details:{totals:{...promoTxn.details.totals,total:'100'}}}),false);
+    assert.equal((await deliver(promoDone)).status,200);
+    assert.equal((await weddingRow(discounted.id)).status,'published');
+    assert.equal((await ledger.list(discounted.id))[0].paid_amount,300000);
+    config.zeroCost=false;
+    config.promo={code:'SHAADI2000',id:promoId};
+    // Count reservations as well as completed payments to protect the shared offer cap.
+    for (let n=1;n<20;n++) {
+      const pendingPromo=await createWedding('rsvp');
+      await ledger.reserve({id:pendingPromo.id,owner_id:pendingPromo.owner,package_type:'rsvp'},'purchase',proPrice,500000,false,randomUUID(),promoId);
+    }
+    const soldOut=await createWedding('rsvp');
+    assert.equal((await request(soldOut.id,soldOut.owner,'purchase','SHAADI2000')).status,409);
+    assert.equal((await ledger.list(soldOut.id)).length,0);
+
     assert.deepEqual(await weddingRow(manual.id),manualSnapshot);
   } finally {
     db.release();

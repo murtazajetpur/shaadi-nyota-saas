@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { formatPaddleAmount, type PaddlePayment, type PaddlePurpose } from '../lib/paddleLive';
 
 export default function PaddleLivePayment({
@@ -7,9 +8,10 @@ export default function PaddleLivePayment({
   busy: boolean;
   error: string;
   hasUnsavedChanges: boolean;
-  openCheckout: (purpose: PaddlePurpose) => Promise<void>;
+  openCheckout: (purpose: PaddlePurpose, discountCode?: string) => Promise<void>;
   refresh: () => void;
 }) {
+  const [discountCode, setDiscountCode] = useState('');
   const upgrade = payment.purpose === 'upgrade';
   const verified = payment.state === 'verified';
   const review = payment.state === 'review';
@@ -28,8 +30,17 @@ export default function PaddleLivePayment({
       </div>
       <div className="manual-payment-plan">
         <span>{upgrade ? 'One-time upgrade' : 'One-time payment'}</span>
-        <strong>{formatPaddleAmount(verified && payment.paidAmount != null ? payment.paidAmount : payment.zeroCost ? 0 : payment.amount)}</strong>
+        <strong>{formatPaddleAmount(verified && payment.paidAmount != null ? payment.paidAmount : payment.zeroCost ? 0 : payment.amount - (payment.discountAmount ?? 0))}</strong>
       </div>
+      {payment.discountAmount && <p>Launch discount applied: {formatPaddleAmount(payment.discountAmount)} off.</p>}
+      {payment.discountAvailable && payment.state === 'available' && (
+        <label className="paddle-discount-field">
+          Discount code (optional)
+          <input type="text" value={discountCode} onChange={event => setDiscountCode(event.target.value)}
+            placeholder="Enter discount code" maxLength={32} disabled={busy} autoComplete="off" />
+          <small>The discounted total will appear in checkout before payment.</small>
+        </label>
+      )}
       {payment.zeroCost && <p>A test discount reduces the checkout total to ₹0.</p>}
       {verified && <p>{upgrade ? 'Paddle verified the upgrade payment.' : 'Paddle verified the wedding payment.'} {payment.invoiceNumber && <span>Invoice {payment.invoiceNumber}.</span>}</p>}
       {review && <p>Contact Shaadi Nyota to review this payment before making another payment.</p>}
@@ -46,7 +57,7 @@ export default function PaddleLivePayment({
       {canOpen && hasUnsavedChanges && <p>Save your wedding changes before opening checkout.</p>}
       <div className="manual-payment-actions">
         {canOpen && (
-          <button className="dashboard-primary-btn" type="button" disabled={busy || hasUnsavedChanges} onClick={() => void openCheckout(payment.purpose)}>
+          <button className="dashboard-primary-btn" type="button" disabled={busy || hasUnsavedChanges} onClick={() => void openCheckout(payment.purpose, payment.state === 'available' ? discountCode.trim() : undefined)}>
             {busy ? 'Opening checkout…' : payment.state === 'open' ? 'Resume checkout' : upgrade ? 'Pay for Pro upgrade' : 'Pay securely'}
           </button>
         )}
