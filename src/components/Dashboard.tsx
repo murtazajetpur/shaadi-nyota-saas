@@ -4355,22 +4355,6 @@ export default function Dashboard({
                                             {!paddle.data?.purchase && <ManualPaymentCard packageType={weddingData.wedding.packageType} paymentStatus={weddingData.wedding.paymentStatus}
                                                 whatsAppContext={paymentWhatsAppContext} onRequestVerification={handlePaymentVerificationRequest}
                                                 isRequestingVerification={isRequestingVerification} />}
-                                            {paddle.data?.canChangePlan && (
-                                                <section className="manual-payment-card" aria-label="Change wedding plan">
-                                                    <h3>Choose your plan</h3>
-                                                    <p>Basic ₹1,000 · Pro ₹5,000. You can change your plan before payment.</p>
-                                                    <div className="manual-payment-actions">
-                                                        <button type="button" className="dashboard-primary-btn secondary"
-                                                            disabled={paddle.busy || hasUnsavedChanges || isSavingDashboard || paddle.data.wedding.packageType === 'basic'}
-                                                            onClick={() => void paddle.changePlan('basic')}>Basic · ₹1,000</button>
-                                                        <button type="button" className="dashboard-primary-btn secondary"
-                                                            disabled={paddle.busy || hasUnsavedChanges || isSavingDashboard || paddle.data.wedding.packageType === 'rsvp'}
-                                                            onClick={() => void paddle.changePlan('rsvp')}>Pro · ₹5,000</button>
-                                                    </div>
-                                                    {(hasUnsavedChanges || isSavingDashboard) && <p>Save your wedding changes before switching plans.</p>}
-                                                    {paddle.error && !paddle.errorPurpose && <p role="alert">{paddle.error}</p>}
-                                                </section>
-                                            )}
                                             {weddingData.wedding.packageType === 'rsvp' && weddingData.wedding.paymentStatus === 'paid' && (
                                                 <p className="dashboard-note">Want to change to Basic? <a href={buildDowngradeWhatsAppUrl(paymentWhatsAppContext)} target="_blank" rel="noreferrer">Contact support</a> to review your plan.</p>
                                             )}
@@ -4379,6 +4363,8 @@ export default function Dashboard({
                                                     error={paddle.errorPurpose && paddle.errorPurpose !== payment.purpose ? '' : paddle.error}
                                                     errorCode={paddle.errorPurpose === payment.purpose ? paddle.errorCode : undefined}
                                                     restrictedTest={paddle.data?.restrictedTest}
+                                                    changePlan={payment.purpose === 'purchase' && paddle.data?.canChangePlan ? paddle.changePlan : undefined}
+                                                    planChangeError={paddle.errorPurpose ? '' : paddle.error}
                                                     clearError={paddle.clearError} hasUnsavedChanges={hasUnsavedChanges || isSavingDashboard}
                                                     openCheckout={paddle.openCheckout} refresh={paddle.refresh} />
                                             ))}

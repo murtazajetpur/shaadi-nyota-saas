@@ -352,6 +352,189 @@
     font-weight: 400;
 }
 
+.paddle-payment-card {
+    gap: 20px;
+    padding: clamp(16px, 2.4vw, 26px);
+}
+
+.paddle-payment-card .manual-payment-header {
+    align-items: flex-start;
+}
+
+.paddle-payment-card .paddle-current-plan-summary {
+    max-width: 54ch;
+    margin-top: 6px;
+    font-size: 0.94rem;
+}
+
+.paddle-payment-price {
+    padding: 14px 16px;
+    border: 1px solid var(--workspace-line, #e5dfd8);
+    gap: 16px;
+}
+
+.paddle-payment-price > div {
+    display: grid;
+    gap: 4px;
+}
+
+.paddle-payment-price > div > strong {
+    font-size: 1.4rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.025em;
+}
+
+.paddle-plan-comparison {
+    display: grid;
+    gap: 16px;
+    padding-top: 2px;
+}
+
+.paddle-plan-comparison-heading h4 {
+    margin: 0 0 4px;
+    font-size: 1.08rem;
+    font-weight: 650;
+}
+
+.paddle-plan-comparison-heading p {
+    font-size: 0.94rem;
+}
+
+.paddle-plan-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: 12px;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.paddle-plan-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.paddle-plan-option {
+    display: grid;
+    align-content: start;
+    gap: 14px;
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--workspace-line, #e5dfd8);
+    border-radius: 10px;
+    background: #fff;
+    transition: border-color 150ms ease, background 150ms ease;
+}
+
+.paddle-plan-option.selected {
+    border-color: var(--workspace-accent, #73372d);
+    box-shadow: inset 0 0 0 1px var(--workspace-accent, #73372d);
+    background: #fffaf7;
+}
+
+.paddle-plan-option:focus-within {
+    outline: 2px solid var(--workspace-accent, #73372d);
+    outline-offset: 2px;
+}
+
+.paddle-plan-option-label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 10px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--workspace-line, #e5dfd8);
+    cursor: pointer;
+}
+
+.paddle-plan-option-label input {
+    width: 18px;
+    height: 18px;
+    margin: 3px 0 0;
+    accent-color: var(--workspace-accent, #73372d);
+    cursor: pointer;
+}
+
+.paddle-plan-option-name {
+    display: grid;
+    gap: 3px;
+    font-size: 1.01rem;
+}
+
+.paddle-plan-current {
+    color: var(--workspace-muted, #5c514b);
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+.paddle-plan-option-price {
+    display: grid;
+    gap: 3px;
+    font-size: 1.13rem;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.paddle-plan-option-price small {
+    color: var(--workspace-muted, #5c514b);
+    font-size: 0.73rem;
+    font-weight: 500;
+}
+
+.paddle-payment-card .paddle-plan-features {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 7px;
+    padding-left: 17px;
+    font-size: 0.89rem;
+    line-height: 1.45;
+}
+
+.paddle-plan-change-summary {
+    display: grid;
+    gap: 3px;
+    padding: 12px 14px;
+    border-left: 3px solid var(--workspace-accent, #73372d);
+    border-radius: 4px;
+    background: #f7f1ed;
+}
+
+.paddle-plan-change-summary p {
+    font-size: 0.9rem;
+}
+
+.paddle-plan-comparison-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.paddle-payment-card .paddle-plan-error {
+    color: #8b2525;
+}
+
+@media (max-width: 680px) {
+    .paddle-plan-options {
+        grid-template-columns: 1fr;
+    }
+
+    .paddle-payment-price > button,
+    .paddle-plan-comparison-actions > button {
+        width: 100%;
+    }
+}
+
 .manual-payment-note {
     color: #8a5d12;
     font-size: 0.86rem;
