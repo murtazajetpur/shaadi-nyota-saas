@@ -35,7 +35,7 @@ export default function PaddleLivePayment({
       {payment.discountAmount && <p>Launch discount applied: {formatPaddleAmount(payment.discountAmount)} off.</p>}
       {payment.discountAvailable && payment.state === 'available' && (
         <label className="paddle-discount-field">
-          Discount code (optional)
+          Discount code {payment.discountRequired ? '(required)' : '(optional)'}
           <input type="text" value={discountCode} onChange={event => setDiscountCode(event.target.value)}
             placeholder="Enter discount code" maxLength={32} disabled={busy} autoComplete="off" />
           <small>The discounted total will appear in checkout before payment.</small>

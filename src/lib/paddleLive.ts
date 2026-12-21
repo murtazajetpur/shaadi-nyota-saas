@@ -8,6 +8,7 @@ export type PaddlePayment = {
   amount: number;
   zeroCost: boolean;
   discountAvailable?: boolean;
+  discountRequired?: boolean;
   discountAmount?: number;
   transactionId?: string;
   paidAmount?: number;
@@ -127,7 +128,7 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
 type LivePaddle = {
   Initialize: (options: {
     token: string;
-    checkout: { settings: { showAddDiscounts: boolean } };
+    checkout: { settings: { showAddDiscounts: boolean; allowDiscountRemoval: boolean } };
     eventCallback: (event: { name: string }) => void;
   }) => void;
 };
@@ -159,7 +160,7 @@ export function loadLiveCheckout(token: string) {
         if (!paddle) { fail(); return; }
         paddle.Initialize({
           token,
-          checkout: { settings: { showAddDiscounts: false } },
+          checkout: { settings: { showAddDiscounts: false, allowDiscountRemoval: false } },
           eventCallback: ({ name }) => {
             paddleEvents.dispatchEvent(new CustomEvent('checkout', { detail: name }));
           },

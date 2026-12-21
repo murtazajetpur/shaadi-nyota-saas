@@ -235,7 +235,8 @@ function viewPayment(row, wedding, purpose, config, adjustments) {
     if (!eligible) return null;
     const catalog = purpose === 'upgrade' ? 'upgrade' : wedding.package_type;
     return { purpose, state: 'available', amount: catalogAmounts[catalog], zeroCost: config.zeroCost,
-      discountAvailable: Boolean(config.promo && catalog === 'rsvp' && purpose === 'purchase') };
+      discountAvailable: Boolean(config.promo && catalog === 'rsvp' && purpose === 'purchase'),
+      discountRequired: Boolean(config.promoRequired) };
   }
   const history = adjustments.filter(adjustment => adjustment.transaction_id === row.transaction_id);
   const common = {
