@@ -1,0 +1,73 @@
+.guest-phone-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.guest-phone-field .guest-phone-label {
+  display: block;
+  font: inherit;
+  font-weight: 600;
+}
+.guest-phone-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 7px;
+}
+.guest-phone-row > input { min-width: 0; }
+.guest-phone-country { position: relative; min-width: 0; }
+.guest-phone-country summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  height: 100%;
+  padding: 8px 10px;
+  border: 1px solid #cfc3bb;
+  border-radius: 8px;
+  background: #fff;
+  color: #302722;
+  font: inherit;
+  font-size: 0.87rem;
+  white-space: nowrap;
+  cursor: pointer;
+  list-style: none;
+}
+.guest-phone-country summary::-webkit-details-marker { display: none; }
+.guest-phone-country summary[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+.guest-phone-country-menu {
+  position: absolute;
+  z-index: 50;
+  inset-inline-start: 0;
+  top: calc(100% + 5px);
+  width: min(290px, calc(100vw - 64px));
+  max-width: 290px;
+  padding: 8px;
+  border: 1px solid #d6cdc5;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 8px 24px #291a1524;
+}
+.guest-phone-country-list { max-height: 11.5rem; overflow-y: auto; margin-top: 6px; }
+.guest-phone-country-list button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #302722;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+.guest-phone-country-list button:hover,
+.guest-phone-country-list button:focus-visible,
+.guest-phone-country-list button[aria-pressed="true"] { background: #f3ebe6; }
+.guest-phone-country-list p { padding: 8px; margin: 0; font-size: 0.85rem; }
+.guest-phone-error { color: #a22f28; font-size: 0.82rem; line-height: 1.4; margin: 0; }
+.guest-phone-row input[aria-invalid="true"] { border-color: #a22f28; }

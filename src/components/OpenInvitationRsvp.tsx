@@ -11,7 +11,8 @@ import {
   submitSupabaseOpenInvitationRsvp,
   type PublicOpenInvitation,
 } from '../lib/supabaseWeddingData';
-import { validateGuestPhone } from '../lib/guestPhone';
+import { defaultGuestCountry, validateGuestPhone, type GuestPhoneInput } from '../lib/guestPhone';
+import GuestPhoneField from './GuestPhoneField';
 import './Section4.css';
 import './OpenInvitationRsvp.css';
 
@@ -81,7 +82,8 @@ export default function OpenInvitationRsvp({
     : undefined;
   const backgroundClassName = backgroundImageSrc ? ' has-custom-background' : '';
   const [respondentName, setRespondentName] = useState('');
-  const [respondentPhone, setRespondentPhone] = useState('');
+  const [respondentPhone, setRespondentPhone] = useState<GuestPhoneInput>({ country: defaultGuestCountry, input: '' });
+  const [phoneError, setPhoneError] = useState('');
   const [partySize, setPartySize] = useState(1);
   const [responses, setResponses] = useState<OpenResponse[]>(() => (
     events.map((event) => ({ eventId: event.id, status: '', attendingCount: 0 }))
@@ -186,13 +188,16 @@ export default function OpenInvitationRsvp({
       return;
     }
 
-    if (hasPositiveResponse || respondentPhone.trim()) {
-      const phone = validateGuestPhone(respondentPhone);
+    let canonicalPhone = '';
+    if (hasPositiveResponse || respondentPhone.input.trim()) {
+      const phone = validateGuestPhone(respondentPhone.input, respondentPhone.country);
       if (phone.error) {
-        setSubmitError(phone.error);
+        setPhoneError(phone.error);
         return;
       }
+      canonicalPhone = phone.canonicalPhone;
     }
+    setPhoneError('');
 
     submissionInFlight.current = true;
     setIsSubmitting(true);
@@ -216,7 +221,7 @@ export default function OpenInvitationRsvp({
         inviteCode: openInvitation.inviteCode,
         submissionKey: submissionKeyRef.current,
         respondentName: name,
-        respondentPhone,
+        respondentPhone: canonicalPhone,
         partySize: effectivePartySize,
         responses: responses.map((response) => ({
           eventId: response.eventId,
@@ -331,26 +336,21 @@ export default function OpenInvitationRsvp({
                   placeholder="Enter your full name"
                 />
               </label>
-              <label>
-                <span>Mobile number{hasPositiveResponse ? '' : ' (optional)'}</span>
-                <input
-                  autoComplete="tel"
-                  disabled={isSubmitting}
-                  inputMode="tel"
-                  required={hasPositiveResponse}
-                  aria-required={hasPositiveResponse}
-                  value={respondentPhone}
-                  onChange={(event) => {
+              <div>
+                <GuestPhoneField
+                  label={hasPositiveResponse ? 'Mobile number' : 'Mobile number (optional)'}
+                  value={respondentPhone} disabled={isSubmitting} required={hasPositiveResponse} error={phoneError}
+                  onChange={value => {
                     setSubmitError('');
                     setSubmitErrorDetail('');
-                    setRespondentPhone(event.target.value);
+                    setPhoneError('');
+                    setRespondentPhone(value);
                   }}
-                  placeholder="+91 98765 43210"
                 />
                 <small>{hasPositiveResponse
                   ? 'Required when anyone answers Yes or Maybe.'
                   : 'Optional when your family is declining every event.'}</small>
-              </label>
+              </div>
               {openInvitation.showInviteeCount && (
                 <label>
                   <span>Number of people in your family</span>

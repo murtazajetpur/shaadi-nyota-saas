@@ -121,7 +121,8 @@ import {
     type WeddingMediaAsset,
     type WeddingMediaSection,
 } from '../lib/weddingMedia';
-import { getGuestPhoneIdentity, validateGuestPhone } from '../lib/guestPhone';
+import { getGuestPhoneIdentity, getGuestPhoneInput, validateGuestPhone } from '../lib/guestPhone';
+import GuestPhoneField from './GuestPhoneField';
 
 type DashboardTab = 'overview' | 'opening-reveal' | 'our-story' | 'couple' | 'events' | 'guests' | 'open-invitations' | 'rsvp-settings' | 'rsvp' | 'closing-gallery' | 'link-preview' | 'preview';
 const invitationViews = [
@@ -3049,11 +3050,18 @@ export default function Dashboard({
     const saveGuestDetails = async (guestId: string, fields: { guestName: string; phone: string; category: string; familySize: number }) => {
         const resolvedId = resolveGuestAutosaveId(guestId);
         const guestIndex = weddingDataRef.current.rsvp.guests.findIndex((guest) => guest.id === resolvedId);
-        if (guestIndex < 0 || !updateGuestFamilySize(guestIndex, fields.familySize)) return false;
+        if (guestIndex < 0) return false;
         const currentGuest = weddingDataRef.current.rsvp.guests[guestIndex];
-        for (const key of ["guestName", "phone", "category"] as const) {
-            const value = key === "phone" ? validateGuestPhone(fields.phone).canonicalPhone ?? fields.phone.trim() : fields[key].trim();
+        const phoneChanged = fields.phone !== currentGuest.phone;
+        const validatedPhone = phoneChanged ? validateGuestPhone(fields.phone) : null;
+        if (validatedPhone?.error) return false;
+        if (!updateGuestFamilySize(guestIndex, fields.familySize)) return false;
+        for (const key of ["guestName", "category"] as const) {
+            const value = fields[key].trim();
             if (currentGuest[key] !== value) updateGuest(guestIndex, key, value);
+        }
+        if (validatedPhone && currentGuest.phone !== validatedPhone.canonicalPhone) {
+            updateGuest(guestIndex, 'phone', validatedPhone.canonicalPhone);
         }
         if (!dirtyGuestIdsRef.current.has(resolvedId)) {
             setEditingGuestField(null);
@@ -4838,7 +4846,7 @@ export default function Dashboard({
                             <div className="guest-csv-steps">
                                 <div className="guest-csv-step">
                                     <h4>1. Fill in the template</h4>
-                                    <p>Enter a name, phone number, and family size for each guest entry. Under each event, enter <strong>All</strong> for the whole group, a number for part of the group, or <strong>0</strong> when they’re not invited.</p>
+                                    <p>Enter a name, mobile number, and family size for each guest entry. Include the + country code for international numbers (for example, +971501234567). Ten-digit Indian numbers can omit +91. Under each event, enter <strong>All</strong> for the whole group, a number for part of the group, or <strong>0</strong> when they’re not invited.</p>
                                     <button className="dashboard-primary-btn secondary" type="button" onClick={downloadGuestCsvTemplate}>Download CSV template</button>
                                 </div>
                                 <div className="guest-csv-step">
@@ -5627,7 +5635,10 @@ function GuestDetailsEditor({ guest, onClose, onSave }: {
     onClose: () => void;
     onSave: (guestId: string, fields: { guestName: string; phone: string; category: string; familySize: number }) => Promise<boolean>;
 }) {
-    const [draft, setDraft] = useState({ guestName: guest.guestName, phone: guest.phone, category: guest.category, familySize: guest.invitedCount });
+    const [draft, setDraft] = useState({ guestName: guest.guestName, category: guest.category, familySize: guest.invitedCount });
+    const [initialPhone] = useState(() => getGuestPhoneInput(guest.phone));
+    const [phone, setPhone] = useState(initialPhone);
+    const [phoneError, setPhoneError] = useState('');
     const [saving, setSaving] = useState(false);
     const [attemptFailed, setAttemptFailed] = useState(false);
     return (
@@ -5636,16 +5647,23 @@ function GuestDetailsEditor({ guest, onClose, onSave }: {
             <form onSubmit={async (event) => {
                 event.preventDefault();
                 if (saving) return;
-                setSaving(true);
                 setAttemptFailed(false);
+                const changed = phone.input !== initialPhone.input || phone.country !== initialPhone.country;
+                const validated = changed ? validateGuestPhone(phone.input, phone.country) : null;
+                if (validated?.error) {
+                    setPhoneError(validated.error);
+                    return;
+                }
+                setPhoneError('');
+                setSaving(true);
                 try {
-                    if (await onSave(guest.id, draft)) onClose();
+                    if (await onSave(guest.id, { ...draft, phone: validated?.canonicalPhone ?? guest.phone })) onClose();
                     else setAttemptFailed(true);
                 } finally { setSaving(false); }
             }}>
                 <h2>Edit guest</h2>
                 <label>Guest or family name<input autoFocus required value={draft.guestName} onChange={(event) => setDraft({ ...draft, guestName: event.target.value })} /></label>
-                <label>Phone<input type="tel" value={draft.phone} onChange={(event) => setDraft({ ...draft, phone: event.target.value })} /></label>
+                <GuestPhoneField label="Phone" value={phone} onChange={value => { setPhone(value); setPhoneError(''); }} error={phoneError} disabled={saving} />
                 <label>Category<input value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
                 <label>Family size<select value={draft.familySize} onChange={(event) => setDraft({ ...draft, familySize: Number(event.target.value) })}>
                     {Array.from({ length: MAX_GUEST_FAMILY_SIZE }, (_, index) => index + 1).map((size) => <option key={size}>{size}</option>)}
