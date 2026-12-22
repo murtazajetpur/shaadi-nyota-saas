@@ -1,3 +1,4 @@
+import './WeddingTypographyFonts.css';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import Hero from './Hero';
 import Section2 from './Section2';

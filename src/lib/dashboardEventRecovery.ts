@@ -1,10 +1,17 @@
 import type { WeddingEvent, WeddingGuest } from '../data/sampleWeddingData';
+import { mergeSectionTypography, normalizeSectionTypography } from '../data/weddingTypography.ts';
 
-function eventChanges(draft: WeddingEvent, baseline?: WeddingEvent) {
-  if (!baseline) return draft;
-  return Object.fromEntries(Object.entries(draft).filter(([key, value]) =>
-    key !== 'id' && !Object.is(value, baseline[key as keyof WeddingEvent])
+function eventChanges(draft: WeddingEvent, baseline?: WeddingEvent, source?: WeddingEvent) {
+  if (!baseline) {
+    return { ...draft, typography: normalizeSectionTypography(draft.typography) ?? source?.typography };
+  }
+  const changes = Object.fromEntries(Object.entries(draft).filter(([key, value]) =>
+    key !== 'id' && key !== 'typography' && !Object.is(value, baseline[key as keyof WeddingEvent])
   ));
+  if (JSON.stringify(normalizeSectionTypography(draft.typography)) !== JSON.stringify(normalizeSectionTypography(baseline.typography))) {
+    changes.typography = mergeSectionTypography(draft.typography, source?.typography, baseline.typography);
+  }
+  return changes;
 }
 
 // Keep the latest saved events and apply only fields changed in the local draft.
@@ -20,7 +27,7 @@ export function mergeDashboardEvents(
 
   for (const event of draft) {
     const saved = merged.get(event.id);
-    const changes = eventChanges(event, baselineById.get(event.id));
+    const changes = eventChanges(event, baselineById.get(event.id), saved);
     if (saved) {
       merged.set(event.id, { ...saved, ...changes });
     } else if (Object.keys(changes).length || requiredEventIds.has(event.id)) {

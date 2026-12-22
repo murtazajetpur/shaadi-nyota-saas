@@ -1,5 +1,6 @@
 import { useState, useEffect, type CSSProperties } from 'react';
 import './Section5.css';
+import { typographyTextStyle } from '../data/weddingTypography';
 import type { SampleWeddingData } from '../data/sampleWeddingData';
 import { getOptimizedAssetPath } from '../data/assetRegistry';
 
@@ -8,6 +9,8 @@ interface Section5Props {
 }
 
 export default function Section5({ closing }: Section5Props) {
+    const headingStyle = typographyTextStyle(closing.typography, 'heading');
+    const detailsStyle = typographyTextStyle(closing.typography, 'details');
     const [currentIndex, setCurrentIndex] = useState(0);
     const galleryImages = closing.carouselImages.filter(Boolean).map(getOptimizedAssetPath).slice(0, 3);
     const backgroundImageSrc = getOptimizedAssetPath(closing.backgroundImageSrc);
@@ -29,8 +32,8 @@ export default function Section5({ closing }: Section5Props) {
     return (
         <section className={`section-wrapper section-5 closing-section${backgroundClassName} ${showGallery ? 'with-gallery' : 'simple-closing'}`} style={sectionStyle}>
             <div className="closing-section-content">
-                <h2 className="closing-text closing-top">{closing.closingLine}</h2>
-                {closing.message && <p className="closing-message">{closing.message}</p>}
+                <h2 className="closing-text closing-top" style={headingStyle}>{closing.closingLine}</h2>
+                {closing.message && <p className="closing-message" style={detailsStyle}>{closing.message}</p>}
 
                 {showGallery && (
                     <div className="closing-circle-gallery">
@@ -55,7 +58,7 @@ export default function Section5({ closing }: Section5Props) {
                     </div>
                 )}
 
-                <h2 className="closing-text closing-bottom">{closing.coupleDisplayName}</h2>
+                <h2 className="closing-text closing-bottom" style={headingStyle}>{closing.coupleDisplayName}</h2>
             </div>
         </section>
     );

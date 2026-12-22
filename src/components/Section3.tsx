@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import './Section3.css';
+import { typographyTextStyle } from '../data/weddingTypography';
 import type { RefObject } from 'react';
 import { getGuestEventInviteeCountDisplayMode, type SampleWeddingData, type WeddingEvent, type WeddingGuest } from '../data/sampleWeddingData';
 import { getEventVisualByKey } from '../data/eventVisuals';
@@ -91,6 +92,8 @@ export function EventSection({
     guest?: WeddingGuest;
     showAllInvitees?: boolean;
 }) {
+    const headingStyle = typographyTextStyle(event.typography, 'heading');
+    const detailsStyle = typographyTextStyle(event.typography, 'details');
     const selectedVisual = getEventVisualByKey(event.eventVisualKey);
     const eventCategory = normalizeEventCategory(event);
     const selectedImage = getOptimizedAssetPath(selectedVisual?.imageSrc);
@@ -128,10 +131,10 @@ export function EventSection({
 
             <div className="event-content-overlay">
                 <div className="event-text-panel">
-                <h3 className={`event-title ${eventCategory === 'wedding' ? 'wedding-title' : ''}`}>
+                <h3 style={headingStyle} className={`event-title ${eventCategory === 'wedding' ? 'wedding-title' : ''}`}>
                     {event.eventName}
                 </h3>
-                <div className="event-details">
+                <div className="event-details" style={detailsStyle}>
                     <p>{event.date}</p>
                     <p>{event.startTime}</p>
                     <p>{event.venueName}</p>
@@ -140,13 +143,13 @@ export function EventSection({
                 </div>
                 <div className="event-actions">
                     {calendarUrl && (
-                        <button className={`minimal-link-btn ${eventCategory === 'mehendi' || eventCategory === 'wedding' ? 'micro-interaction' : ''}`} onClick={() => window.open(calendarUrl, '_blank', 'noopener,noreferrer')}>
+                        <button style={detailsStyle} className={`minimal-link-btn ${eventCategory === 'mehendi' || eventCategory === 'wedding' ? 'micro-interaction' : ''}`} onClick={() => window.open(calendarUrl, '_blank', 'noopener,noreferrer')}>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
                             Add to Calendar
                         </button>
                     )}
                     {mapsUrl && (
-                        <a className="minimal-link-btn" href={mapsUrl} target="_blank" rel="noopener noreferrer">
+                        <a style={detailsStyle} className="minimal-link-btn" href={mapsUrl} target="_blank" rel="noopener noreferrer">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
                             Directions
                         </a>

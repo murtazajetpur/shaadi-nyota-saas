@@ -1,3 +1,4 @@
+import type { SectionTypography } from './weddingTypography';
 import {
   defaultWhatsAppInviteMessage,
   defaultWhatsAppReminderMessage,
@@ -61,6 +62,7 @@ export const defaultOurStoryTitle = 'Two Hearts, One Beginning';
 export const defaultOurStoryText = 'Join us as we celebrate love, togetherness, and the beginning of our beautiful journey.';
 
 export interface WeddingEvent {
+  typography?: SectionTypography;
   id: string;
   eventKey?: string;
   eventVisualKey?: string;
@@ -164,6 +166,7 @@ export interface SampleWeddingData {
     previewImageSrc: string;
   };
   couple: {
+    typography?: SectionTypography;
     enabled: boolean;
     brideName: string;
     groomName: string;
@@ -202,6 +205,7 @@ export interface SampleWeddingData {
     guests: WeddingGuest[];
   };
   closing: {
+    typography?: SectionTypography;
     enabled: boolean;
     includePhotos: boolean;
     coupleDisplayName: string;

@@ -26,6 +26,7 @@ import { normalizeEventAnimationKey } from '../data/eventAnimations';
 import { publicSupabase, supabase } from './supabaseClient';
 import { readPagedRows as readWeddingRows } from './pagedRows';
 import { normalizeGuestPhone, validateGuestPhone } from './guestPhone';
+import { normalizeSectionTypography } from '../data/weddingTypography';
 
 export type WebsiteStatus = 'draft' | 'published' | 'suspended';
 export type PublicWeddingRouteStatus = 'live' | 'not_live' | 'not_found' | 'unknown';
@@ -100,6 +101,8 @@ export interface SupabaseWeddingRow {
 }
 
 interface SupabaseWeddingSettingsRow {
+  story_typography?: unknown;
+  closing_typography?: unknown;
   hero_reveal_style: RevealStyle | null;
   hero_reveal_cta_text: string | null;
   hero_scroll_hint_text: string | null;
@@ -148,6 +151,7 @@ interface SupabaseWeddingSettingsRow {
 }
 
 interface SupabaseEventRow {
+  event_typography?: unknown;
   id: string;
   wedding_id: string;
   event_key: string | null;
@@ -444,6 +448,7 @@ const resolveSupabaseEventIdsForWedding = async (
 
 const mapEventRow = (row: SupabaseEventRow): WeddingEvent => ({
   id: row.id,
+  typography: normalizeSectionTypography(row.event_typography),
   eventKey: getEventCategoryFromStorageKey(row.event_key),
   eventVisualKey: row.event_visual_key ?? '',
   eventTextStyle: normalizeEventTextStyle(row.event_text_style),
@@ -582,6 +587,7 @@ const mapWeddingBundle = (
       previewImageSrc: settings?.whatsapp_preview_image_src ?? '',
     },
     couple: {
+      typography: normalizeSectionTypography(settings?.story_typography),
       enabled: settings?.couple_enabled ?? fallback.couple.enabled,
       brideName: wedding.bride_name ?? fallback.couple.brideName,
       groomName: wedding.groom_name ?? fallback.couple.groomName,
@@ -608,6 +614,7 @@ const mapWeddingBundle = (
       guests: mapGuestRows(guests, invites),
     },
     closing: {
+      typography: normalizeSectionTypography(settings?.closing_typography),
       enabled: settings?.closing_enabled ?? fallback.closing.enabled,
       includePhotos: settings?.closing_include_photos ?? (settings?.closing_layout ? settings.closing_layout === 'gallery' : closingGalleryImages.length > 0 || fallback.closing.includePhotos),
       coupleDisplayName: valueOr(settings?.closing_couple_display_name, displayName),
@@ -1109,6 +1116,7 @@ const eventToRow = (
   event_key: eventKeyOverride !== undefined ? eventKeyOverride : getEventKeyForStorage(event, sortOrder),
   event_visual_key: event.eventVisualKey?.trim() || null,
   event_text_style: normalizeEventTextStyle(event.eventTextStyle),
+  ...(event.typography ? { event_typography: normalizeSectionTypography(event.typography) ?? {} } : {}),
   ...(includeTextPosition ? { event_text_position: useLegacyTextPosition ? getLegacyEventTextPosition(event.eventTextPosition) : normalizeEventTextPosition(event.eventTextPosition) } : {}),
   ...(includeAnimationKey ? { event_animation_key: normalizeEventAnimationKey(event.eventAnimationKey) } : {}),
   ...(includeShowCalendar ? { event_show_calendar: event.eventShowCalendar !== false } : {}),
@@ -1254,6 +1262,7 @@ const buildWeddingSettingsPayload = (wedding: SampleWeddingData) => ({
   couple_intro_line: wedding.couple.introLine,
   couple_blessing_line: wedding.couple.blessingLine,
   couple_background_image_src: wedding.couple.backgroundImageSrc,
+  story_typography: normalizeSectionTypography(wedding.couple.typography) ?? {},
   story_title: wedding.couple.storyTitle,
   story_text: wedding.couple.storyText,
   story_image_src: wedding.couple.backgroundImageSrc,
@@ -1277,6 +1286,7 @@ const buildWeddingSettingsPayload = (wedding: SampleWeddingData) => ({
   closing_enabled: wedding.closing.enabled,
   closing_include_photos: wedding.closing.includePhotos,
   closing_layout: wedding.closing.includePhotos ? 'gallery' : 'simple',
+  closing_typography: normalizeSectionTypography(wedding.closing.typography) ?? {},
   closing_line: wedding.closing.closingLine,
   closing_couple_display_name: wedding.closing.coupleDisplayName,
   closing_message: wedding.closing.message,
@@ -1365,6 +1375,7 @@ const eventToTransactionalRow = (event: WeddingEvent, sortOrder: number, useLega
   event_key: getEventKeyForStorage(event, sortOrder),
   event_visual_key: event.eventVisualKey,
   event_text_style: event.eventTextStyle,
+  event_typography: normalizeSectionTypography(event.typography) ?? {},
   event_text_position: useLegacyTextPosition ? getLegacyEventTextPosition(event.eventTextPosition) : normalizeEventTextPosition(event.eventTextPosition),
   event_animation_key: event.eventAnimationKey,
   event_show_calendar: event.eventShowCalendar !== false,

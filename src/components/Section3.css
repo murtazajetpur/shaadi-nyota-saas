@@ -312,7 +312,7 @@
 }
 
 .event-section-text-light .minimal-link-btn::after {
-    background-color: #fff;
+    background-color: currentColor;
 }
 
 .event-section-text-dark .event-title,
@@ -323,7 +323,7 @@
 }
 
 .event-section-text-dark .minimal-link-btn::after {
-    background-color: var(--color-text);
+    background-color: currentColor;
 }
 
 

@@ -22,6 +22,8 @@ import Section5 from './Section5';
 import WeddingMediaLibrary from './WeddingMediaLibrary';
 import OpenInvitationsPanel from './OpenInvitationsPanel';
 import './Dashboard.css';
+import TypographyAppearance from './TypographyAppearance';
+import { mergeSectionTypography, normalizeSectionTypography } from '../data/weddingTypography';
 import DashboardGuestInvitationActions from './DashboardGuestInvitationActions';
 import { isDashboardWhatsAppSent, useDashboardWhatsApp } from '../lib/dashboardWhatsApp';
 import { getGuestRsvpProgress } from '../lib/dashboardGuestInvitations';
@@ -665,6 +667,7 @@ const normalizeWedding = (wedding: SampleWeddingData): SampleWeddingData => {
             return {
                 ...fallbackEvent,
                 ...event,
+                typography: normalizeSectionTypography(event.typography),
                 eventKey: event.eventKey ?? '',
                 eventVisualKey: event.eventVisualKey ?? '',
                 eventTextStyle,
@@ -704,6 +707,7 @@ const normalizeWedding = (wedding: SampleWeddingData): SampleWeddingData => {
         },
         couple: {
             ...mergedCouple,
+            typography: normalizeSectionTypography(wedding.couple?.typography),
             introLine: wedding.couple?.introLine ?? '',
             storyTitle: wedding.couple?.storyTitle ?? '',
             storyText: wedding.couple?.storyText ?? '',
@@ -731,6 +735,7 @@ const normalizeWedding = (wedding: SampleWeddingData): SampleWeddingData => {
         closing: {
             ...defaults.closing,
             ...wedding.closing,
+            typography: normalizeSectionTypography(wedding.closing?.typography),
         },
         events: normalizedEvents,
     };
@@ -907,7 +912,10 @@ const rebaseWeddingDraftOnAuthoritativeState = (
         hero: useDraftSection.has('hero') ? draftCopy.hero : sourceCopy.hero,
         music: useDraftSection.has('music') ? draftCopy.music : sourceCopy.music,
         whatsapp: useDraftSection.has('whatsapp') ? draftCopy.whatsapp : sourceCopy.whatsapp,
-        couple: useDraftSection.has('couple') ? draftCopy.couple : sourceCopy.couple,
+        couple: {
+            ...(useDraftSection.has('couple') ? draftCopy.couple : sourceCopy.couple),
+            typography: mergeSectionTypography(draftCopy.couple.typography, sourceCopy.couple.typography, savedSnapshot.couple.typography),
+        },
         events: mergeDashboardEvents(
             draftCopy.events,
             sourceCopy.events,
@@ -924,7 +932,10 @@ const rebaseWeddingDraftOnAuthoritativeState = (
                 preserveDraftGuestIds
             ),
         },
-        closing: useDraftSection.has('closing') ? draftCopy.closing : sourceCopy.closing,
+        closing: {
+            ...(useDraftSection.has('closing') ? draftCopy.closing : sourceCopy.closing),
+            typography: mergeSectionTypography(draftCopy.closing.typography, sourceCopy.closing.typography, savedSnapshot.closing.typography),
+        },
     };
 };
 
@@ -952,6 +963,8 @@ const restoreDashboardDraft = (
 
     return {
         ...draft,
+        couple: { ...draft.couple, typography: draft.couple.typography ?? source.couple.typography },
+        closing: { ...draft.closing, typography: draft.closing.typography ?? source.closing.typography },
         events: mergeDashboardEvents(draft.events, source.events),
         wedding: {
             ...draft.wedding,
@@ -4568,6 +4581,10 @@ export default function Dashboard({
                                 </section>
 
                                 <section className="our-story-group">
+                                    <div className="opening-reveal-group-header"><span>Appearance</span></div>
+                                    <TypographyAppearance value={weddingData.couple.typography ?? {}} onChange={value => updateCouple('typography', normalizeSectionTypography(value))} />
+                                </section>
+                                <section className="our-story-group">
                                     <div className="opening-reveal-group-header">
                                         <span>Story Image</span>
                                         <p>Choose the visual that appears in your story section.</p>
@@ -4698,10 +4715,13 @@ export default function Dashboard({
                                             </section>
 
                                             <section className="event-settings-group">
-                                                <div className="event-settings-group-header">
-                                                    <span>Guest options</span>
-                                                </div>
-                                                <details className="workspace-fold"><summary>Appearance</summary>
+                                                <div className="event-settings-group-header"><span>Appearance</span></div>
+                                                <TypographyAppearance
+                                                    value={event.typography ?? {}}
+                                                    onChange={value => updateEvent(index, 'typography', normalizeSectionTypography(value))}
+                                                    defaultColor={(event.eventTextStyle === 'light' || (event.eventTextStyle !== 'dark' && getEventVisualByKey(event.eventVisualKey)?.defaultTextStyle === 'light')) ? '#FFFFFF' : '#1A1A1A'}
+                                                />
+                                                <details className="workspace-fold"><summary>Text position, contrast &amp; animation</summary>
                                                 <div className="event-editor-fields form-grid">
                                                     <SelectField
                                                         label="Text Style"
@@ -4726,6 +4746,9 @@ export default function Dashboard({
                                                     />
                                                 </div>
                                                 </details>
+                                            </section>
+                                            <section className="event-settings-group">
+                                                <div className="event-settings-group-header"><span>Guest options</span></div>
                                                 <div className="event-toggle-grid">
                                                     <ToggleField
                                                         label="Add to Calendar button"
@@ -5524,6 +5547,10 @@ export default function Dashboard({
                                     />
                                 </section>
 
+                                <section className="closing-gallery-group">
+                                    <div className="opening-reveal-group-header"><span>Appearance</span></div>
+                                    <TypographyAppearance value={weddingData.closing.typography ?? {}} onChange={value => updateClosing('typography', normalizeSectionTypography(value))} />
+                                </section>
                                 {weddingData.closing.includePhotos && (
                                     <section className="closing-gallery-group">
                                         <div className="opening-reveal-group-header">
