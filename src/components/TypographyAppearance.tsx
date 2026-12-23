@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { headingFonts, detailsFonts, type SectionTypography } from '../data/weddingTypography';
+import { headingFonts, detailsFonts, fontStyles, type SectionTypography, type WeddingFontStyle } from '../data/weddingTypography';
 import './WeddingTypographyFonts.css';
 import './TypographyAppearance.css';
 
@@ -28,12 +28,32 @@ function FontPicker({ label, fonts, value, onChange }: {
   onChange: (value: string | undefined) => void;
 }) {
   return <label className="dashboard-field typography-font-field">
-    <span>{label}</span>
+    <span>Font</span>
     <select aria-label={label} value={value ?? ''} onChange={event => onChange(event.target.value || undefined)}>
       <option value="">Theme default</option>
       {fonts.map(font => <option key={font} value={font} style={{ fontFamily: font }}>{font}</option>)}
     </select>
-    {value && <span className="typography-font-sample" style={{ fontFamily: value }}>A beautiful celebration</span>}
+  </label>;
+}
+
+const fontStyleLabels: Record<WeddingFontStyle, string> = {
+  normal: 'Normal',
+  bold: 'Bold',
+  italic: 'Italic',
+  'bold-italic': 'Bold italic',
+};
+
+function FontStylePicker({ label, value, onChange }: {
+  label: string;
+  value?: WeddingFontStyle;
+  onChange: (value: WeddingFontStyle | undefined) => void;
+}) {
+  return <label className="dashboard-field">
+    <span>Style</span>
+    <select aria-label={label} value={value ?? ''} onChange={event => onChange(fontStyles.find(style => style === event.target.value))}>
+      <option value="">Theme default</option>
+      {fontStyles.map(style => <option key={style} value={style}>{fontStyleLabels[style]}</option>)}
+    </select>
   </label>;
 }
 
@@ -62,18 +82,17 @@ function ColorPicker({ label, value, defaultColor, onChange }: {
     } else setError(true);
   }
   return <div className="dashboard-field typography-color-field">
-    <span>{label}</span>
+    <span>Color</span>
     <div className="typography-color-controls">
       <input type="color" aria-label={`${label} picker`} value={value ?? defaultColor} onChange={event => chooseColor(event.target.value.toUpperCase())} />
       <input type="text" aria-label={`${label} hex code`} placeholder="Auto" value={editing ?? value ?? ''} onChange={event => {
         setEditing(event.target.value);
         setError(false);
       }} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }} aria-invalid={error} maxLength={7} />
-      <button type="button" className="typography-reset-color" onClick={() => chooseColor(undefined)}>Auto</button>
+      <button type="button" className="typography-reset-color" aria-label={`Reset ${label.toLowerCase()} to automatic`} onClick={() => chooseColor(undefined)}>Reset</button>
     </div>
     {error && <span className="typography-color-error">Enter a six-digit hex color, such as #A32D45.</span>}
     <div className="typography-preset-palette" role="group" aria-label={`${label} preset colors`}>
-      <small>Quick colors</small>
       <div className="typography-preset-swatches">
         {presetTextColors.map(({ name, hex }) => (
           <button
@@ -99,15 +118,23 @@ export default function TypographyAppearance({ value, onChange, defaultColor = '
 }) {
   const [resetKey, setResetKey] = useState(0);
   return <div className="typography-appearance">
-    <div className="typography-controls-grid">
-      <FontPicker label="Heading font" fonts={headingFonts} value={value.headingFont} onChange={font => onChange({ ...value, headingFont: font as SectionTypography['headingFont'] })} />
-      <FontPicker label="Details font" fonts={detailsFonts} value={value.detailsFont} onChange={font => onChange({ ...value, detailsFont: font as SectionTypography['detailsFont'] })} />
-      <ColorPicker key={`heading-${resetKey}`} label="Heading color" value={value.headingColor} defaultColor={defaultColor} onChange={color => onChange({ ...value, headingColor: color })} />
-      <ColorPicker key={`details-${resetKey}`} label="Details color" value={value.detailsColor} defaultColor={defaultColor} onChange={color => onChange({ ...value, detailsColor: color })} />
+    <div className="typography-appearance-header">
+      <h4>Text</h4>
+      <button type="button" onClick={() => { setResetKey(key => key + 1); onChange({}); }}>Reset text settings</button>
     </div>
-    <div className="typography-appearance-footer">
-      <small>Save changes to apply this appearance to your invitation.</small>
-      <button type="button" onClick={() => { setResetKey(key => key + 1); onChange({}); }}>Reset appearance</button>
+    <div className="typography-controls-grid">
+      <div className="typography-control-group" role="group" aria-label="Headings">
+        <h5>Headings</h5>
+        <FontPicker label="Heading font" fonts={headingFonts} value={value.headingFont} onChange={font => onChange({ ...value, headingFont: font as SectionTypography['headingFont'] })} />
+        <FontStylePicker label="Heading style" value={value.headingFontStyle} onChange={style => onChange({ ...value, headingFontStyle: style })} />
+        <ColorPicker key={`heading-${resetKey}`} label="Heading color" value={value.headingColor} defaultColor={defaultColor} onChange={color => onChange({ ...value, headingColor: color })} />
+      </div>
+      <div className="typography-control-group" role="group" aria-label="Details">
+        <h5>Details</h5>
+        <FontPicker label="Details font" fonts={detailsFonts} value={value.detailsFont} onChange={font => onChange({ ...value, detailsFont: font as SectionTypography['detailsFont'] })} />
+        <FontStylePicker label="Details style" value={value.detailsFontStyle} onChange={style => onChange({ ...value, detailsFontStyle: style })} />
+        <ColorPicker key={`details-${resetKey}`} label="Details color" value={value.detailsColor} defaultColor={defaultColor} onChange={color => onChange({ ...value, detailsColor: color })} />
+      </div>
     </div>
   </div>;
 }

@@ -926,6 +926,13 @@
     justify-self: end;
 }
 
+@media (min-width: 1181px) and (min-height: 900px) {
+    .event-editor-body .event-visual-picker {
+        position: sticky;
+        top: 18px;
+    }
+}
+
 .event-preview-label {
     display: block;
     margin-bottom: 8px;

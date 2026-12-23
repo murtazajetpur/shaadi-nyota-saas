@@ -451,7 +451,7 @@ const eventVisualStyleLabels: Record<string, string> = {
 };
 const eventTextStyleOptions = ['auto', 'light', 'dark'];
 const eventTextStyleLabels: Record<string, string> = {
-    auto: 'Auto',
+    auto: 'Automatic',
     light: 'Light text',
     dark: 'Dark text',
 };
@@ -4581,7 +4581,7 @@ export default function Dashboard({
                                     </label>
                                 </section>
 
-                                <section className="our-story-group">
+                                <section className="our-story-group appearance-settings-group">
                                     <div className="opening-reveal-group-header"><span>Appearance</span></div>
                                     <TypographyAppearance value={weddingData.couple.typography ?? {}} onChange={value => updateCouple('typography', normalizeSectionTypography(value))} />
                                 </section>
@@ -4715,38 +4715,40 @@ export default function Dashboard({
                                                 </div>
                                             </section>
 
-                                            <section className="event-settings-group">
+                                            <section className="event-settings-group appearance-settings-group event-appearance-group">
                                                 <div className="event-settings-group-header"><span>Appearance</span></div>
+                                                <div className="event-appearance-layout">
+                                                    <h4>Layout and effects</h4>
+                                                    <div className="event-appearance-fields">
+                                                        <SelectField
+                                                            label="Text position"
+                                                            value={normalizeEventTextPositionOption(event.eventTextPosition)}
+                                                            options={eventTextPositionOptions}
+                                                            optionLabels={eventTextPositionLabels}
+                                                            onChange={(value) => updateEvent(index, 'eventTextPosition', value as NonNullable<WeddingEvent['eventTextPosition']>)}
+                                                        />
+                                                        <SelectField
+                                                            label="Text contrast"
+                                                            value={event.eventTextStyle ?? 'auto'}
+                                                            options={eventTextStyleOptions}
+                                                            optionLabels={eventTextStyleLabels}
+                                                            onChange={(value) => updateEvent(index, 'eventTextStyle', value as WeddingEvent['eventTextStyle'])}
+                                                        />
+                                                        <SelectField
+                                                            label="Animation"
+                                                            value={normalizeEventAnimationKey(event.eventAnimationKey)}
+                                                            options={eventAnimationKeys}
+                                                            optionLabels={eventAnimationOptionLabels}
+                                                            onChange={(value) => updateEvent(index, 'eventAnimationKey', value as WeddingEvent['eventAnimationKey'])}
+                                                        />
+                                                    </div>
+                                                    <p>Contrast adjusts text shadows and default colors. Custom text colors take priority.</p>
+                                                </div>
                                                 <TypographyAppearance
                                                     value={event.typography ?? {}}
                                                     onChange={value => updateEvent(index, 'typography', normalizeSectionTypography(value))}
                                                     defaultColor={(event.eventTextStyle === 'light' || (event.eventTextStyle !== 'dark' && getEventVisualByKey(event.eventVisualKey)?.defaultTextStyle === 'light')) ? '#FFFFFF' : '#1A1A1A'}
                                                 />
-                                                <details className="workspace-fold"><summary>Text position, contrast &amp; animation</summary>
-                                                <div className="event-editor-fields form-grid">
-                                                    <SelectField
-                                                        label="Text Style"
-                                                        value={event.eventTextStyle ?? 'auto'}
-                                                        options={eventTextStyleOptions}
-                                                        optionLabels={eventTextStyleLabels}
-                                                        onChange={(value) => updateEvent(index, 'eventTextStyle', value as WeddingEvent['eventTextStyle'])}
-                                                    />
-                                                    <SelectField
-                                                        label="Text Position"
-                                                        value={normalizeEventTextPositionOption(event.eventTextPosition)}
-                                                        options={eventTextPositionOptions}
-                                                        optionLabels={eventTextPositionLabels}
-                                                        onChange={(value) => updateEvent(index, 'eventTextPosition', value as NonNullable<WeddingEvent['eventTextPosition']>)}
-                                                    />
-                                                    <SelectField
-                                                        label="Event Animation"
-                                                        value={normalizeEventAnimationKey(event.eventAnimationKey)}
-                                                        options={eventAnimationKeys}
-                                                        optionLabels={eventAnimationOptionLabels}
-                                                        onChange={(value) => updateEvent(index, 'eventAnimationKey', value as WeddingEvent['eventAnimationKey'])}
-                                                    />
-                                                </div>
-                                                </details>
                                             </section>
                                             <section className="event-settings-group">
                                                 <div className="event-settings-group-header"><span>Guest options</span></div>
@@ -5549,7 +5551,7 @@ export default function Dashboard({
                                     />
                                 </section>
 
-                                <section className="closing-gallery-group">
+                                <section className="closing-gallery-group appearance-settings-group">
                                     <div className="opening-reveal-group-header"><span>Appearance</span></div>
                                     <TypographyAppearance value={weddingData.closing.typography ?? {}} onChange={value => updateClosing('typography', normalizeSectionTypography(value))} />
                                 </section>

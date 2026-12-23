@@ -11,12 +11,16 @@ export function parseEventDate(value: string) {
     } else if ((parts = label.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/))) {
         [, day, month, year] = parts.map(Number);
     } else {
-        parts = label.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+),?\s+(\d{4})$/i);
-        if (!parts) return null;
-        day = Number(parts[1]);
-        const name = parts[2].toLowerCase();
+        const dayFirst = label.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+),?\s+(\d{4})$/i);
+        const monthFirst = label.match(/^([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/i);
+        if (!dayFirst && !monthFirst) return null;
+        const dayLabel = dayFirst?.[1] ?? monthFirst?.[2];
+        const monthLabel = dayFirst?.[2] ?? monthFirst?.[1] ?? '';
+        const yearLabel = dayFirst?.[3] ?? monthFirst?.[3];
+        day = Number(dayLabel);
+        const name = monthLabel.toLowerCase();
         month = months.findIndex((item) => item === name || item.slice(0, 3) === name) + 1;
-        year = Number(parts[3]);
+        year = Number(yearLabel);
     }
     if (year < 1900 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) return null;
     const date = new Date(Date.UTC(year, month - 1, day));

@@ -117,7 +117,7 @@ function SourceAudioPlayer({ triggerPlay, audioSrc, title, audioElementId, showC
 
     return (
         <div className={`audio-player-container ${showControl ? '' : 'is-hidden'}`}>
-            <audio id={audioElementId} ref={audioRef} preload="auto" src={audioSrc} loop />
+            <audio id={audioElementId} ref={audioRef} preload="metadata" src={audioSrc} loop />
             <button
                 className="mute-btn micro-interaction"
                 onClick={toggleAudio}

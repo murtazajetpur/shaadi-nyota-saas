@@ -14,6 +14,15 @@ test('default typography is absent, approved colors/fonts round-trip and invalid
     headingFont: 'Great Vibes', detailsColor: '#FACC15',
   });
   assert.deepEqual(typographyTextStyle({ headingFont: 'Allura', headingColor: '#FFFFFF' }, 'heading'), { fontFamily: '"Allura", serif', color: '#FFFFFF' });
+  assert.deepEqual(normalizeSectionTypography({ headingFontStyle: 'bold-italic', detailsFontStyle: 'italic', headingColor: '#800020' }), {
+    headingColor: '#800020', headingFontStyle: 'bold-italic', detailsFontStyle: 'italic',
+  });
+  assert.equal(normalizeSectionTypography({ headingFontStyle: 'bolder;display:none', detailsFontStyle: 700 }), undefined);
+  for (const [style, weight, fontStyle] of [['normal', 400, 'normal'], ['bold', 700, 'normal'], ['italic', 400, 'italic'], ['bold-italic', 700, 'italic']]) {
+    assert.deepEqual(typographyTextStyle({ headingFontStyle: style }, 'heading'), { fontFamily: undefined, color: undefined, fontWeight: weight, fontStyle });
+    assert.deepEqual(typographyTextStyle({ detailsFontStyle: style }, 'details'), { fontFamily: undefined, color: undefined, fontWeight: weight, fontStyle });
+  }
+  assert.equal(typographyTextStyle({ headingFontStyle: 'bold' }, 'details'), undefined);
 });
 
 test('concurrent edits to event typography preserve independent fields and explicit resets', () => {
@@ -24,6 +33,11 @@ test('concurrent edits to event typography preserve independent fields and expli
   const event = { id: 'event-a', eventName: 'Wedding', typography: baseline };
   assert.deepEqual(mergeDashboardEvents([{ ...event, typography: { ...baseline } }], [], [event]), []);
   assert.deepEqual(mergeDashboardEvents([{ ...event, typography: undefined }], [{ ...event, typography: updated }], [event])[0].typography, { detailsFont: 'Poppins' });
+  const styledBaseline = { ...baseline, headingFontStyle: 'bold', detailsFontStyle: 'italic' };
+  assert.deepEqual(mergeSectionTypography({ ...styledBaseline, headingFontStyle: 'normal' }, { ...styledBaseline, detailsFontStyle: 'bold-italic' }, styledBaseline), {
+    ...baseline, headingFontStyle: 'normal', detailsFontStyle: 'bold-italic',
+  });
+  assert.deepEqual(mergeSectionTypography({ ...styledBaseline, headingFontStyle: undefined }, styledBaseline, styledBaseline), { ...baseline, detailsFontStyle: 'italic' });
 });
 
 const port = Number(process.env.APPEARANCE_LOCAL_PG_PORT);
@@ -34,9 +48,10 @@ test('appearance migration is additive, transactional, authorized and visible on
   const pro = '10000000-0000-4000-8000-000000000001', basic = '10000000-0000-4000-8000-000000000002';
   const eventA = '20000000-0000-4000-8000-000000000001', eventB = '20000000-0000-4000-8000-000000000002', eventBasic = '20000000-0000-4000-8000-000000000003';
   const guest = '30000000-0000-4000-8000-000000000001', group = '40000000-0000-4000-8000-000000000001';
-  const story = { headingFont: 'Allura', headingColor: '#B8860B' };
-  const closing = { detailsFont: 'DM Sans', detailsColor: '#FFFFFF' };
-  const eventAppearance = { headingFont: 'Playfair Display', detailsColor: '#800020' };
+  const originalStory = { headingFont: 'Allura', headingColor: '#B8860B' };
+  const story = { ...originalStory, headingFontStyle: 'bold', detailsFontStyle: 'italic' };
+  const closing = { detailsFont: 'DM Sans', detailsColor: '#FFFFFF', detailsFontStyle: 'bold-italic' };
+  const eventAppearance = { headingFont: 'Playfair Display', detailsColor: '#800020', headingFontStyle: 'italic', detailsFontStyle: 'normal' };
   async function as(role, uid, operation) {
     await db.query('reset role');
     await db.query("select set_config('audit.user_id', $1, false)", [uid || '']);
@@ -82,6 +97,12 @@ test('appearance migration is additive, transactional, authorized and visible on
     assert.deepEqual((await db.query("select to_jsonb(e)-'event_typography' as event from public.events e order by id")).rows, originalEvents);
     const state = async () => (await db.query('select story_typography,closing_typography from wedding_settings where wedding_id=$1',[pro])).rows[0];
     assert.deepEqual(await state(), { story_typography: {}, closing_typography: {} });
+    await db.query('update wedding_settings set story_typography=$2 where wedding_id=$1',[pro,originalStory]);
+    await assert.rejects(db.query('update wedding_settings set story_typography=$2 where wedding_id=$1',[pro,story]), /constraint/i);
+    const stylesMigration = await sql('add_wedding_typography_styles.sql');
+    await db.query(stylesMigration);
+    await db.query(stylesMigration);
+    assert.deepEqual(await state(), { story_typography: originalStory, closing_typography: {} });
     const wedding = { bride_name: 'Example', groom_name: 'Couple', display_name: 'Example Couple', slug: 'appearance-pro', theme_key: 'test' };
     const settings = { hero_reveal_style: 'envelope', story_title: 'Original story', closing_line: 'Original closing', story_typography: story, closing_typography: closing };
     const event = { id: eventA, event_name: 'Wedding', event_typography: eventAppearance, event_time_zone: 'Asia/Kolkata' };
@@ -103,6 +124,7 @@ test('appearance migration is additive, transactional, authorized and visible on
     assert.deepEqual(await state(), { story_typography: story, closing_typography: closing });
     assert.deepEqual((await db.query('select event_typography,event_time_zone from events where id=$1',[eventA])).rows[0], { event_typography: eventAppearance, event_time_zone: 'Asia/Kolkata' });
     await assert.rejects(as('authenticated', owner,()=>save(pro,{...settings,story_typography:{headingColor:'red;display:none'}},[event])), /constraint/i);
+    await assert.rejects(as('authenticated', owner,()=>save(pro,{...settings,story_typography:{headingFontStyle:'bold;display:none'}},[event])), /constraint/i);
     assert.deepEqual(await state(), { story_typography: story, closing_typography: closing });
     await as('authenticated', owner,()=>save(pro,{...settings,story_typography:{},closing_typography:{}},[{...event,event_typography:{}}]));
     assert.deepEqual(await state(), { story_typography: {}, closing_typography: {} });

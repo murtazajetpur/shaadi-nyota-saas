@@ -213,6 +213,7 @@
     font-size: 0.85rem;
     letter-spacing: 0.05em;
     text-transform: uppercase;
+    text-decoration: none;
     color: var(--color-text);
     padding: 0 0 4px 0;
     cursor: pointer;
@@ -234,7 +235,8 @@
 }
 
 .minimal-link-btn:hover::after,
-.minimal-link-btn:active::after {
+.minimal-link-btn:active::after,
+.minimal-link-btn:focus-visible::after {
     width: 100%;
 }
 

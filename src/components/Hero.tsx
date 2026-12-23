@@ -23,12 +23,24 @@ interface HeroProps {
 export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onHeroComplete, onSkipRevealProgress, audioElementId, enableResponsiveVideo = true, showScrollPrompt = false, previewMode = false }: HeroProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const responsiveVideoSrc = useOpeningRevealVideoSrc(hero.videoSrc);
-    const videoSrc = enableResponsiveVideo ? responsiveVideoSrc : resolveAssetPath(hero.videoSrc);
+    const [lockedVideoSrc, setLockedVideoSrc] = useState<string | null>(null);
+    const videoSrc = lockedVideoSrc ?? (enableResponsiveVideo ? responsiveVideoSrc : resolveAssetPath(hero.videoSrc));
     const posterSrc = getOpeningRevealPosterSrc(videoSrc, hero.posterSrc);
     const [isPlaying, setIsPlaying] = useState(false);
+    const [isBuffering, setIsBuffering] = useState(false);
     const [ctaFadingOut, setCtaFadingOut] = useState(false);
-    const [isVideoReady, setIsVideoReady] = useState(previewMode);
-    const [videoUnavailable, setVideoUnavailable] = useState(!videoSrc.trim());
+    const [readyVideoSrc, setReadyVideoSrc] = useState<string | null>(null);
+    const [failedVideoSrc, setFailedVideoSrc] = useState<string | null>(null);
+    const [downloadAttempt, setDownloadAttempt] = useState(0);
+    const [downloadedVideo, setDownloadedVideo] = useState<{ source: string; attempt: number; url: string; complete: boolean } | null>(null);
+    const currentDownload = downloadedVideo?.source === videoSrc && downloadedVideo.attempt === downloadAttempt ? downloadedVideo : null;
+    const mediaUrl = currentDownload?.url;
+    const hasPlayableFrames = Boolean(mediaUrl && readyVideoSrc === mediaUrl);
+    // A complete local download is enough to accept a user gesture, even when
+    // the browser defers decoding until play() is called. Keep the poster visible
+    // until the decoder confirms readiness or playback presents its first frame.
+    const isVideoReady = previewMode || Boolean(currentDownload?.complete || hasPlayableFrames);
+    const videoUnavailable = !videoSrc.trim() || failedVideoSrc === videoSrc;
     const [openingComplete, setOpeningComplete] = useState(false);
     const skipRevealImage = hero.skipRevealImage === true;
     const [revealImageOpacity, setRevealImageOpacity] = useState(previewMode && !skipRevealImage ? 1 : 0);
@@ -38,6 +50,8 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
     const skipRevealTransitionStartedRef = useRef(false);
     const hasStartedRef = useRef(false);
     const openingRequestedRef = useRef(false);
+    const playAttemptRef = useRef(0);
+    const firstFrameCallbackRef = useRef<number | null>(null);
 
 
     const getAudioElement = () => {
@@ -47,8 +61,62 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
         return document.querySelector('audio') as HTMLAudioElement | null;
     };
     const handleVideoReady = () => {
-        setIsVideoReady(true);
+        const video = videoRef.current;
+        if (!mediaUrl || !video || video.error) return;
+        const requiredState = currentDownload?.complete ? HTMLMediaElement.HAVE_FUTURE_DATA : HTMLMediaElement.HAVE_ENOUGH_DATA;
+        if (video.readyState < requiredState) return;
+        setReadyVideoSrc(mediaUrl);
+        setFailedVideoSrc(null);
     };
+
+    useEffect(() => {
+        if (previewMode || !videoSrc.trim() || openingComplete) return;
+        const controller = new AbortController();
+        let objectUrl: string | undefined;
+        const timer = window.setTimeout(() => {
+            setFailedVideoSrc(videoSrc);
+            controller.abort();
+        }, 60000);
+
+        // Media preload can stop after a few frames. Fetch the small opening clip
+        // in full so pressing Reveal cannot start a partially downloaded video.
+        void (async () => {
+            try {
+                const response = await fetch(videoSrc, { signal: controller.signal });
+                if (response.status !== 200) throw new Error('Opening video is unavailable or incomplete.');
+                const blob = await response.blob();
+                if (!blob.size || (blob.type && !blob.type.startsWith('video/') && blob.type !== 'application/octet-stream')) {
+                    throw new Error('Invalid opening video.');
+                }
+                if (controller.signal.aborted) return;
+                objectUrl = URL.createObjectURL(blob);
+                setDownloadedVideo({ source: videoSrc, attempt: downloadAttempt, url: objectUrl, complete: true });
+            } catch {
+                if (controller.signal.aborted) return;
+                if (new URL(videoSrc, window.location.href).origin !== window.location.origin) {
+                    // Keep compatibility with externally hosted videos that allow
+                    // media playback but do not allow cross-origin fetches.
+                    setDownloadedVideo({ source: videoSrc, attempt: downloadAttempt, url: videoSrc, complete: false });
+                } else {
+                    setFailedVideoSrc(videoSrc);
+                }
+            } finally {
+                window.clearTimeout(timer);
+            }
+        })();
+
+        return () => {
+            controller.abort();
+            window.clearTimeout(timer);
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [previewMode, videoSrc, downloadAttempt, openingComplete]);
+
+    useEffect(() => {
+        if (previewMode || !mediaUrl || isVideoReady || videoUnavailable || openingComplete) return;
+        const timer = window.setTimeout(() => setFailedVideoSrc(videoSrc), 15000);
+        return () => window.clearTimeout(timer);
+    }, [previewMode, mediaUrl, isVideoReady, videoUnavailable, openingComplete, videoSrc]);
 
     useEffect(() => {
         if (skipRevealImage || !hero.revealImageSrc) return;
@@ -57,10 +125,12 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
     }, [hero.revealImageSrc, skipRevealImage]);
 
     useEffect(() => {
+        const video = videoRef.current;
         return () => {
             if (completeTimeoutRef.current !== null) {
                 window.clearTimeout(completeTimeoutRef.current);
             }
+            if (firstFrameCallbackRef.current !== null) video?.cancelVideoFrameCallback?.(firstFrameCallbackRef.current);
         };
     }, []);
 
@@ -81,10 +151,12 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
     const finishWithoutVideo = () => {
         if (completeTimeoutRef.current !== null) return;
         openingRequestedRef.current = true;
-        setVideoUnavailable(true);
-        setIsVideoReady(true);
+        playAttemptRef.current += 1;
+        cancelFirstFrameCallback();
+        setFailedVideoSrc(videoSrc);
         setCtaFadingOut(true);
         setIsPlaying(false);
+        setIsBuffering(false);
         videoRef.current?.pause();
         startInvitation();
         if (!skipRevealImage && !revealedRef.current) {
@@ -96,34 +168,62 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
 
     const handleTap = () => {
         if (openingRequestedRef.current) return;
-        openingRequestedRef.current = true;
-        setCtaFadingOut(true);
-        playAudioFromGesture();
-
         const video = videoRef.current;
-        if (!video || videoUnavailable || video.error || !videoSrc.trim()) {
-            finishWithoutVideo();
+        if (!mediaUrl || !video || video.error) {
+            recoverPlaybackFailure();
             return;
         }
+        // The click itself authorizes playback, even if the media element briefly
+        // returns to a buffering state after the Reveal button appeared.
+        openingRequestedRef.current = true;
+        setLockedVideoSrc(videoSrc);
+        setCtaFadingOut(true);
+        const attempt = ++playAttemptRef.current;
         video.muted = true;
         try {
             const playing = video.play();
-            if (playing) {
-                playing.then(() => {
-                    if (completeTimeoutRef.current === null) setIsPlaying(true);
-                }).catch(finishWithoutVideo);
-            } else {
-                setIsPlaying(true);
-            }
+            playAudioFromGesture();
+            playing?.catch(() => {
+                if (attempt === playAttemptRef.current) recoverPlaybackFailure();
+            });
         } catch {
-            finishWithoutVideo();
+            recoverPlaybackFailure();
         }
     };
 
+    const recoverPlaybackFailure = () => {
+        if (completeTimeoutRef.current !== null) return;
+        if (hasStartedRef.current) {
+            finishWithoutVideo();
+            return;
+        }
+        playAttemptRef.current += 1;
+        openingRequestedRef.current = false;
+        cancelFirstFrameCallback();
+        videoRef.current?.pause();
+        getAudioElement()?.pause();
+        setIsPlaying(false);
+        setIsBuffering(false);
+        setCtaFadingOut(false);
+        setReadyVideoSrc(null);
+        setFailedVideoSrc(videoSrc);
+    };
+
     const handleVideoError = () => {
-        setVideoUnavailable(true);
-        setIsVideoReady(true);
-        if (openingRequestedRef.current) finishWithoutVideo();
+        if (!mediaUrl) return;
+        setReadyVideoSrc(null);
+        setFailedVideoSrc(videoSrc);
+        if (openingRequestedRef.current) recoverPlaybackFailure();
+    };
+
+    const retryOpening = () => {
+        if (!videoSrc.trim()) {
+            handleSkip();
+            return;
+        }
+        setFailedVideoSrc(null);
+        setReadyVideoSrc(null);
+        setDownloadAttempt((attempt) => attempt + 1);
     };
 
     const handleSkip = () => {
@@ -131,16 +231,33 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
         finishWithoutVideo();
     };
 
+    function cancelFirstFrameCallback() {
+        if (firstFrameCallbackRef.current === null) return;
+        videoRef.current?.cancelVideoFrameCallback?.(firstFrameCallbackRef.current);
+        firstFrameCallbackRef.current = null;
+    }
+
     const handleVideoPlay = () => {
-        if (completeTimeoutRef.current !== null) {
-            videoRef.current?.pause();
+        const video = videoRef.current;
+        if (!video || !openingRequestedRef.current || completeTimeoutRef.current !== null) {
+            video?.pause();
             return;
         }
-        startInvitation();
-        const audio = getAudioElement();
-        if (audio && audio.paused && !audio.muted) {
-            if (!audio.getAttribute('src')) audio.setAttribute('src', audioSrc);
-            audio.play().catch(() => { /* Music is optional. */ });
+        const attempt = playAttemptRef.current;
+        const beginPlayback = () => {
+            firstFrameCallbackRef.current = null;
+            if (attempt !== playAttemptRef.current || completeTimeoutRef.current !== null || video.paused) return;
+            setIsPlaying(true);
+            setIsBuffering(false);
+            startInvitation();
+        };
+        if (!hasStartedRef.current && typeof video.requestVideoFrameCallback === 'function') {
+            // Start the invitation and music only once video frames are actually
+            // presented, rather than when the media element merely starts its clock.
+            cancelFirstFrameCallback();
+            firstFrameCallbackRef.current = video.requestVideoFrameCallback(beginPlayback);
+        } else {
+            beginPlayback();
         }
     };
 
@@ -193,22 +310,27 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
     };
 
     const checkAnimationTime = useEffectEvent(checkTime);
-    const recoverStalledVideo = useEffectEvent(finishWithoutVideo);
+    const recoverStalledVideo = useEffectEvent(recoverPlaybackFailure);
 
     useEffect(() => {
         if (!ctaFadingOut || openingComplete) return;
         let lastTime = videoRef.current?.currentTime ?? 0;
         let lastProgress = Date.now();
+        const startedAt = Date.now();
         const timer = window.setInterval(() => {
             if (completeTimeoutRef.current !== null) {
                 window.clearInterval(timer);
+                return;
+            }
+            if (!hasStartedRef.current && Date.now() - startedAt >= 8000) {
+                recoverStalledVideo();
                 return;
             }
             const time = videoRef.current?.currentTime ?? 0;
             if (time !== lastTime) {
                 lastTime = time;
                 lastProgress = Date.now();
-            } else if (Date.now() - lastProgress >= 8000) {
+            } else if (Date.now() - lastProgress >= 20000) {
                 recoverStalledVideo();
             }
         }, 1000);
@@ -240,11 +362,15 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
                     className="hero-video"
                     preload="auto"
                     poster={posterSrc}
-                    src={videoSrc}
-                    onPlay={handleVideoPlay}
+                    src={mediaUrl}
+                    onPlaying={handleVideoPlay}
                     onTimeUpdate={checkTime}
                     onCanPlay={handleVideoReady}
-                    onLoadedData={handleVideoReady}
+                    onCanPlayThrough={handleVideoReady}
+                    onWaiting={() => {
+                        if (!openingRequestedRef.current) setReadyVideoSrc(null);
+                        else if (completeTimeoutRef.current === null) setIsBuffering(true);
+                    }}
                     onError={handleVideoError}
                     onEnded={() => {
                         if (!skipRevealImage && !revealedRef.current) {
@@ -274,16 +400,27 @@ export default function Hero({ hero, audioSrc, onHeroStart, onGaneshaReveal, onH
 
             {!previewMode && (
                 <div
-                    className={`video-loading-overlay ${isVideoReady || videoUnavailable ? 'fade-out' : ''}`}
+                    className={`video-loading-overlay ${hasPlayableFrames || isPlaying || videoUnavailable || openingComplete ? 'fade-out' : ''}`}
                     style={{ backgroundImage: `url(${JSON.stringify(posterSrc)})` }}
-                    onClick={handleTap}
                 />
             )}
 
             {!previewMode && !isPlaying && !openingComplete && !ctaFadingOut && (
-                <div className={`hero-cta-overlay ${ctaFadingOut ? 'fading-out' : ''}`} onClick={handleTap}>
-                    <button className="hero-btn">{videoUnavailable ? 'Open invitation' : hero.revealCtaText}</button>
+                <div className={`hero-cta-overlay ${isVideoReady && !videoUnavailable ? 'hero-cta-ready' : ''}`} onClick={isVideoReady && !videoUnavailable ? handleTap : undefined}>
+                    {videoUnavailable ? (
+                        <button type="button" className="hero-btn" onClick={retryOpening}>{videoSrc.trim() ? 'Retry opening' : 'Open invitation'}</button>
+                    ) : isVideoReady ? (
+                        <button type="button" className="hero-btn">{hero.revealCtaText}</button>
+                    ) : <span className="hero-loading-status" role="status">Loading opening…</span>}
                 </div>
+            )}
+
+            {!previewMode && ctaFadingOut && !isPlaying && !openingComplete && !isCompleting && (
+                <div className="hero-cta-overlay"><span className="hero-loading-status" role="status">Starting opening…</span></div>
+            )}
+
+            {!previewMode && isBuffering && isPlaying && !openingComplete && !isCompleting && (
+                <div className="hero-cta-overlay"><span className="hero-loading-status" role="status">Buffering opening…</span></div>
             )}
 
             {!previewMode && !openingComplete && !isCompleting && (

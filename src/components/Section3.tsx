@@ -140,7 +140,7 @@ export function EventSection({
                     <p>{event.startTime}</p>
                     <p><InvitationText text={event.venueName} /></p>
                     <p><InvitationText text={event.city} /></p>
-                    {invitedCount !== null && <p className="event-invited-count">Invitees: {invitedCount}</p>}
+                    {invitedCount !== null && <p className="event-invited-count" style={detailsStyle}>Invitees: {invitedCount}</p>}
                 </div>
                 <div className="event-actions">
                     {calendarUrl && (
