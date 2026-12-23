@@ -1,0 +1,15 @@
+.invitation-text-link,
+.invitation-text-link:visited {
+    color: inherit;
+    font: inherit;
+    text-transform: none;
+    text-decoration: underline;
+    text-underline-offset: 0.16em;
+    overflow-wrap: anywhere;
+}
+
+.invitation-text-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+    border-radius: 2px;
+}

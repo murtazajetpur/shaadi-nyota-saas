@@ -1,3 +1,4 @@
+import InvitationText from './InvitationText';
 import "./Section2.css";
 import { typographyTextStyle } from "../data/weddingTypography";
 import type { SampleWeddingData } from "../data/sampleWeddingData";
@@ -26,7 +27,7 @@ export default function Section2({ couple, showScrollPrompt = false }: Section2P
                 <div className="s2-heading-container">
                     {couple.introLine.trim() && <h2 className="s2-heading" style={headingStyle}>{couple.introLine}</h2>}
                     {couple.storyTitle.trim() && <h3 className="s2-story-title" style={headingStyle}>{couple.storyTitle}</h3>}
-                    {couple.storyText.trim() && <p className="s2-story-text" style={detailsStyle}>{couple.storyText}</p>}
+                    {couple.storyText.trim() && <p className="s2-story-text" style={detailsStyle}><InvitationText text={couple.storyText} /></p>}
                 </div>
                 {showScrollPrompt && <OpeningRevealScrollPrompt />}
             </div>

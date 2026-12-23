@@ -4577,6 +4577,7 @@ export default function Dashboard({
                                             onChange={(event) => updateCouple('storyText', event.target.value)}
                                             rows={5}
                                         />
+                                        <small>Paste website URLs to make them clickable on the invitation.</small>
                                     </label>
                                 </section>
 
@@ -5530,6 +5531,7 @@ export default function Dashboard({
                                             onChange={(event) => updateClosing('message', event.target.value)}
                                             rows={4}
                                         />
+                                        <small>Paste website URLs to make them clickable on the invitation.</small>
                                     </label>
                                     <SectionBackgroundPicker
                                         label="With Love Background"

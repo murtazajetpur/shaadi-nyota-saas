@@ -1,3 +1,4 @@
+import InvitationText from './InvitationText';
 import { useState, useEffect, type CSSProperties } from 'react';
 import './Section5.css';
 import { typographyTextStyle } from '../data/weddingTypography';
@@ -33,7 +34,7 @@ export default function Section5({ closing }: Section5Props) {
         <section className={`section-wrapper section-5 closing-section${backgroundClassName} ${showGallery ? 'with-gallery' : 'simple-closing'}`} style={sectionStyle}>
             <div className="closing-section-content">
                 <h2 className="closing-text closing-top" style={headingStyle}>{closing.closingLine}</h2>
-                {closing.message && <p className="closing-message" style={detailsStyle}>{closing.message}</p>}
+                {closing.message && <p className="closing-message" style={detailsStyle}><InvitationText text={closing.message} /></p>}
 
                 {showGallery && (
                     <div className="closing-circle-gallery">

@@ -1,3 +1,4 @@
+import InvitationText from './InvitationText';
 import { useEffect, useRef, useState } from 'react';
 import './Section3.css';
 import { typographyTextStyle } from '../data/weddingTypography';
@@ -137,8 +138,8 @@ export function EventSection({
                 <div className="event-details" style={detailsStyle}>
                     <p>{event.date}</p>
                     <p>{event.startTime}</p>
-                    <p>{event.venueName}</p>
-                    <p>{event.city}</p>
+                    <p><InvitationText text={event.venueName} /></p>
+                    <p><InvitationText text={event.city} /></p>
                     {invitedCount !== null && <p className="event-invited-count">Invitees: {invitedCount}</p>}
                 </div>
                 <div className="event-actions">
