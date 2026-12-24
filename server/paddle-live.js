@@ -53,6 +53,9 @@ export function readLiveCheckoutConfig(env) {
     && Number.isSafeInteger(promoAmount) && promoAmount > 0 && promoAmount < catalogAmounts.rsvp
     && Number.isSafeInteger(promoLimit) && promoLimit > 0 && promoLimit <= 2147483647
     ? { code: promoCode, id: promoId, total: catalogAmounts.rsvp - promoAmount, limit: promoLimit } : null;
+  const upgradePromoWeddingId = env.PADDLE_LIVE_UPGRADE_PROMO_TEST_WEDDING_ID?.trim().toLowerCase();
+  const upgradePromo = promo?.code === 'SHAADI2000' && promoAmount === 200000 && uuidPattern.test(upgradePromoWeddingId ?? '')
+    ? { ...promo, weddingId: upgradePromoWeddingId, total: catalogAmounts.upgrade - promoAmount } : null;
   const promoWeddings = [env.PADDLE_LIVE_PROMO_TEST_WEDDING_ID, env.PADDLE_LIVE_PROMO_TEST_WEDDING_IDS]
     .filter(Boolean).join(',').split(',').map(id => id.trim().toLowerCase()).filter(Boolean);
   const validPromoWeddings = promoWeddings.every(id => uuidPattern.test(id)) ? promoWeddings : [];
@@ -70,7 +73,7 @@ export function readLiveCheckoutConfig(env) {
     || !Object.values(prices).every(id => pricePattern.test(id ?? '')) || new Set(Object.values(prices)).size !== 3
     || !['true', 'false'].includes(zeroCost)) return null;
   return { ...config, clientToken, prices, weddingIds: new Set(allowed), publicEnabled, publicPromo: promo, zeroCost: zeroCost === 'true', promo: zeroCost === 'false' ? promo : null,
-    promoTest: validPromoWeddings.length ? { weddingIds: new Set(validPromoWeddings), ...promo } : null, upiTest };
+    promoTest: validPromoWeddings.length ? { weddingIds: new Set(validPromoWeddings), ...promo } : null, upiTest, upgradePromo };
 }
 
 export function connectLiveLedger(config) {
@@ -259,7 +262,7 @@ function viewPayment(row, wedding, purpose, config, adjustments) {
     if (!eligible) return null;
     const catalog = purpose === 'upgrade' ? 'upgrade' : wedding.package_type;
     return { purpose, state: 'available', amount: catalogAmounts[catalog], zeroCost: config.zeroCost,
-      discountAvailable: !config.zeroCost };
+      discountAvailable: !config.zeroCost && (purpose !== 'upgrade' || Boolean(config.upgradePromo)) };
   }
   const history = adjustments.filter(adjustment => adjustment.transaction_id === row.transaction_id);
   const common = {
@@ -376,6 +379,8 @@ export function makeLiveCheckoutHandler({
       if (dedicatedPromo) config = { ...config, zeroCost: false, promo: config.promoTest.code ? config.promoTest : null };
       const upiTest = config.upiTest?.weddingId === weddingId && restrictedTest ? config.upiTest : null;
       if (upiTest) config = { ...config, zeroCost: false };
+      const upgradePromo = config.upgradePromo?.weddingId === weddingId ? config.upgradePromo : null;
+      const upgradeConfig = { ...config, upgradePromo, zeroCost: upgradePromo ? false : config.zeroCost };
       let access = await getAccess(request, config, weddingId);
       if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
       if (linked) {
@@ -415,6 +420,7 @@ export function makeLiveCheckoutHandler({
         } else {
           if (!purposes.includes(body?.purpose)) return json({ error: 'Select a valid payment option.' }, 400);
           const kind = body.purpose;
+          const paymentConfig = kind === 'upgrade' ? upgradeConfig : config;
           const applyingDiscount = body.action === 'apply_discount';
           if (kind === 'upgrade' && purchase?.state === 'review') {
             return json({ error: 'The original payment needs review before an upgrade.' }, 409);
@@ -423,9 +429,11 @@ export function makeLiveCheckoutHandler({
           if (!isEligible(access.wedding, kind) && !(body.restartTransactionId && previous?.state === 'completed')) return json({ error: 'This wedding is no longer eligible for checkout.' }, 409);
           const code = typeof body.discountCode === 'string' ? body.discountCode.trim().toUpperCase() : '';
           if (body.discountCode != null && typeof body.discountCode !== 'string') return json({ error: 'Enter a valid discount code.', code: 'invalid_discount' }, 400);
-          const discount = [config.promo, upiTest].find(candidate => candidate?.code === code);
+          const discounts = kind === 'upgrade' ? [upgradePromo]
+            : access.wedding.package_type === 'rsvp' ? [config.promo, upiTest] : [];
+          const discount = discounts.find(candidate => candidate?.code === code);
           if (applyingDiscount && (!code || body.restartTransactionId != null)) return json({ error: 'Enter a discount code to apply.', code: 'invalid_discount' }, 400);
-          if (code && (config.zeroCost || !discount || kind !== 'purchase' || access.wedding.package_type !== 'rsvp')) {
+          if (code && (paymentConfig.zeroCost || !discount)) {
             return json({ error: 'This discount code is invalid or unavailable for this plan.', code: 'invalid_discount' }, 400);
           }
           if (applyingDiscount && previous && currentStates.includes(previous.state) && (previous.state !== 'open' || previous.discount_id !== discount.id)) {
@@ -476,7 +484,7 @@ export function makeLiveCheckoutHandler({
               }
             }
           } else {
-            next = await createOrResume(ledger, config, paddle, access.wedding, kind, previous, code ? discount : null);
+            next = await createOrResume(ledger, paymentConfig, paddle, access.wedding, kind, previous, code ? discount : null);
           }
           if (kind === 'purchase') purchase = next; else upgrade = next;
           if (next?.state === 'completed') {
@@ -494,7 +502,7 @@ export function makeLiveCheckoutHandler({
       const adjustments = await ledger.adjustments(weddingId);
       return json({
         purchase: viewPayment(purchase, access.wedding, 'purchase', config, adjustments),
-        upgrade: purchase?.state === 'review' && !upgrade ? null : viewPayment(upgrade, access.wedding, 'upgrade', config, adjustments),
+        upgrade: purchase?.state === 'review' && !upgrade ? null : viewPayment(upgrade, access.wedding, 'upgrade', upgradeConfig, adjustments),
         wedding: controls(access.wedding), dashboardPath: dashboardPath(access), checkoutPath, restrictedTest,
         canChangePlan: isEligible(access.wedding, 'purchase') && !access.wedding.published_at
           && ![purchase, upgrade].some(row => row && currentStates.includes(row.state)),
