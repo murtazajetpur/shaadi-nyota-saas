@@ -54,8 +54,9 @@ export function readLiveCheckoutConfig(env) {
     && Number.isSafeInteger(promoLimit) && promoLimit > 0 && promoLimit <= 2147483647
     ? { code: promoCode, id: promoId, total: catalogAmounts.rsvp - promoAmount, limit: promoLimit } : null;
   const upgradePromoWeddingId = env.PADDLE_LIVE_UPGRADE_PROMO_TEST_WEDDING_ID?.trim().toLowerCase();
-  const upgradePromo = promo?.code === 'SHAADI2000' && promoAmount === 200000 && uuidPattern.test(upgradePromoWeddingId ?? '')
-    ? { ...promo, weddingId: upgradePromoWeddingId, total: catalogAmounts.upgrade - promoAmount } : null;
+  const upgradePromo = promo?.code === 'SHAADI2000' && promoAmount === 200000
+    ? { ...promo, testWeddingId: uuidPattern.test(upgradePromoWeddingId ?? '') ? upgradePromoWeddingId : null,
+      total: catalogAmounts.upgrade - promoAmount } : null;
   const promoWeddings = [env.PADDLE_LIVE_PROMO_TEST_WEDDING_ID, env.PADDLE_LIVE_PROMO_TEST_WEDDING_IDS]
     .filter(Boolean).join(',').split(',').map(id => id.trim().toLowerCase()).filter(Boolean);
   const validPromoWeddings = promoWeddings.every(id => uuidPattern.test(id)) ? promoWeddings : [];
@@ -379,7 +380,8 @@ export function makeLiveCheckoutHandler({
       if (dedicatedPromo) config = { ...config, zeroCost: false, promo: config.promoTest.code ? config.promoTest : null };
       const upiTest = config.upiTest?.weddingId === weddingId && restrictedTest ? config.upiTest : null;
       if (upiTest) config = { ...config, zeroCost: false };
-      const upgradePromo = config.upgradePromo?.weddingId === weddingId ? config.upgradePromo : null;
+      const upgradePromo = config.upgradePromo?.testWeddingId === weddingId || (config.publicEnabled && !config.zeroCost)
+        ? config.upgradePromo : null;
       const upgradeConfig = { ...config, upgradePromo, zeroCost: upgradePromo ? false : config.zeroCost };
       let access = await getAccess(request, config, weddingId);
       if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);

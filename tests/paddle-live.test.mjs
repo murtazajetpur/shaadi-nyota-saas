@@ -554,9 +554,7 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     assert.equal(readLiveCheckoutConfig({...upgradeTestEnv,PADDLE_LIVE_PROMO_AMOUNT_MINOR:'100000'}).upgradePromo,null);
     config.upgradePromo = readLiveCheckoutConfig(upgradeTestEnv).upgradePromo;
     assert.equal(config.upgradePromo.total,200000);
-    config.publicEnabled = true;
-    assert.equal((await (await request(paidBasicCustomer.id,paidBasicCustomer.owner)).json()).upgrade.discountAvailable,false);
-    assert.equal((await request(paidBasicCustomer.id,paidBasicCustomer.owner,'upgrade','SHAADI2000',undefined,'apply_discount')).status,400);
+    assert.equal((await request(paidBasicCustomer.id,paidBasicCustomer.owner,'upgrade','SHAADI2000',undefined,'apply_discount')).status,404);
     assert.equal((await ledger.list(paidBasicCustomer.id)).length,0);
     const initialUpgrade = (await (await request(paidBasicPilot.id,paidBasicPilot.owner)).json()).upgrade;
     assert.equal(initialUpgrade.amount,400000);
@@ -584,6 +582,21 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     const [pilotPaid] = await ledger.list(paidBasicPilot.id);
     assert.equal(pilotPaid.state,'completed');
     assert.equal(pilotPaid.paid_amount,200000);
+
+    config.upgradePromo = readLiveCheckoutConfig({...upgradeTestEnv,PADDLE_LIVE_PUBLIC_ENABLED:'true',
+      PADDLE_LIVE_UPGRADE_PROMO_TEST_WEDDING_ID:undefined}).upgradePromo;
+    assert.equal(config.upgradePromo.testWeddingId,null);
+    config.publicEnabled = true;
+    const standardUpgrade = (await (await request(paidBasicCustomer.id,paidBasicCustomer.owner)).json()).upgrade;
+    assert.equal(standardUpgrade.discountAvailable,true);
+    const publicUpgrade = await request(paidBasicCustomer.id,paidBasicCustomer.owner,'upgrade','SHAADI2000',undefined,'apply_discount');
+    assert.equal(publicUpgrade.status,200);
+    const publicQuote = (await publicUpgrade.json()).upgrade;
+    assert.equal(publicQuote.amount-publicQuote.discountAmount,200000);
+    assert.equal(mockTransactions.get(publicQuote.transactionId).details.totals.grand_total,'200000');
+    const canceledPublic = await request(paidBasicCustomer.id,paidBasicCustomer.owner,'upgrade',undefined,publicQuote.transactionId);
+    assert.equal(canceledPublic.status,200);
+    assert.equal((await weddingRow(paidBasicCustomer.id)).package_type,'basic');
     config.publicEnabled = false;
 
     const abandoned = await createWedding('rsvp');

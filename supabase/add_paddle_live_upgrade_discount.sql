@@ -1,5 +1,5 @@
 -- Accept the same ₹2,000 promotion on a ₹4,000 Basic-to-Pro upgrade.
--- Existing receipts keep their reserved totals. The server limits the upgrade offer to the test wedding.
+-- Existing receipts keep their reserved totals. The server controls offer availability.
 begin;
 
 -- The original migration let PostgreSQL name this multi-column check.
