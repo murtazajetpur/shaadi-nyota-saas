@@ -103,6 +103,7 @@ test('paid Pro pilot allows blank or valid discount codes and can safely restart
   const receipts = [];
   const transactions = new Map();
   let cancellations = 0;
+  let loseCancellationResponse = false;
   const ledger = {
     list: async weddingId => receipts.filter(row=>row.wedding_id===weddingId).reverse(), adjustments: async () => [],
     reserve: async (w, purpose, priceId, amount, zeroCost, requestId, discount, total, limit) => {
@@ -117,7 +118,13 @@ test('paid Pro pilot allows blank or valid discount codes and can safely restart
     if (path.startsWith('/prices/')) return price(proPrice, 500000);
     if (path.startsWith('/transactions/')) {
       const txn = transactions.get(path.split('/').pop());
-      if (method === 'PATCH') { assert.deepEqual(body, { status: 'canceled' }); cancellations++; txn.status = 'canceled'; }
+      if (method === 'PATCH') {
+        assert.deepEqual(body, { status: 'canceled' });
+        if (txn.payments.some(attempt => attempt.status === 'pending_no_action_required')) throw new Error('Paddle refuses while processing');
+        cancellations++;
+        txn.status = 'canceled';
+        if (loseCancellationResponse) throw new Error('Lost cancellation response');
+      }
       return txn;
     }
     const amount = body.discount_id===upiDiscountId ? '6000' : body.discount_id ? '300000' : '500000';
@@ -142,26 +149,56 @@ test('paid Pro pilot allows blank or valid discount codes and can safely restart
   assert.equal(transactions.get(fullId).details.totals.grand_total,'500000');
   assert.equal((await request({restartTransactionId:id('txn_')})).status,409);
   transactions.get(fullId).payments = [{status:'pending_no_action_required'}];
-  assert.equal((await request({restartTransactionId:fullId})).status,409);
+  const refused = await request({restartTransactionId:fullId});
+  assert.equal(refused.status,409);
+  assert.equal((await refused.json()).code, 'checkout_close_unconfirmed');
   assert.equal(cancellations,0);
-  transactions.get(fullId).payments = [];
+  assert.equal(receipts.find(row=>row.transaction_id===fullId).state,'open');
+  for (const state of ['authorized', 'captured', 'authorized_flagged', 'unknown']) {
+    transactions.get(fullId).payments = [{status:state}];
+    assert.equal((await request({restartTransactionId:fullId})).status,409);
+    assert.equal(cancellations,0);
+  }
+  // An old customer-action attempt should not trap an unpaid reservation.
+  transactions.get(fullId).payments = [{status:'created'}, {status:'action_required'}];
   const canceled = await request({restartTransactionId:fullId});
   assert.equal(canceled.status,200);
   const available = await canceled.json();
   assert.equal(available.purchase.state,'available');
   assert.equal(available.purchase.discountAvailable,true);
   assert.equal(available.checkoutPath,undefined);
-  const discounted = await request({discountCode:'SHAADI2000'});
+  assert.equal((await request({action:'apply_discount',discountCode:''})).status,400);
+  assert.equal((await request({action:'apply_discount',discountCode:'WRONG'})).status,400);
+  const discounted = await request({action:'apply_discount',discountCode:'SHAADI2000'});
   assert.equal(discounted.status,200);
   const promo = await discounted.json();
   assert.equal(promo.purchase.discountAmount,200000);
+  assert.equal(promo.checkoutPath,undefined);
+  const resumePromo = await (await request({})).json();
+  assert.equal(resumePromo.purchase.transactionId,promo.purchase.transactionId);
+  assert.ok(resumePromo.checkoutPath);
+  assert.equal((await request({action:'apply_discount',discountCode:'UPITEST60'})).status,409);
   assert.equal(transactions.get(promo.purchase.transactionId).details.totals.grand_total,'300000');
   assert.equal((await request({restartTransactionId:fullId})).status,409);
   assert.equal(cancellations,1);
   assert.equal((await request({discountCode:'UPITEST60'},otherWedding)).status,400);
-  assert.equal((await request({restartTransactionId:promo.purchase.transactionId})).status,200);
-  const lowValue = await (await request({discountCode:'UPITEST60'})).json();
-  assert.ok(lowValue.checkoutPath);
+  transactions.get(promo.purchase.transactionId).payments = [{status:'action_required'}];
+  loseCancellationResponse = true;
+  const removed = await request({restartTransactionId:promo.purchase.transactionId});
+  assert.equal(removed.status,200);
+  assert.equal((await removed.json()).purchase.state,'available');
+  loseCancellationResponse = false;
+  assert.equal(receipts.find(row=>row.transaction_id===promo.purchase.transactionId).state,'canceled');
+  const regular = await (await request({discountCode:''})).json();
+  assert.equal(regular.purchase.discountAmount,undefined);
+  assert.equal(transactions.get(regular.purchase.transactionId).details.totals.grand_total,'500000');
+  assert.notEqual(regular.purchase.transactionId,promo.purchase.transactionId);
+  assert.equal((await request({restartTransactionId:regular.purchase.transactionId})).status,200);
+  const lowValue = await (await request({action:'apply_discount',discountCode:'UPITEST60'})).json();
+  assert.equal(lowValue.checkoutPath,undefined);
+  const resumeLowValue = await (await request({})).json();
+  assert.ok(resumeLowValue.checkoutPath);
+  assert.equal(resumeLowValue.purchase.transactionId,lowValue.purchase.transactionId);
   assert.equal(lowValue.purchase.discountAmount,494000);
   const lowValueTxn=transactions.get(lowValue.purchase.transactionId);
   assert.equal(lowValueTxn.details.totals.grand_total,'6000');
@@ -255,9 +292,16 @@ test('private payment ledger and signed live payment flow fulfill only the reser
   const mockTransactions=new Map();
   const catalog=new Map([[basicPrice,price(basicPrice,100000)],[proPrice,price(proPrice,500000)],[upgradePrice,price(upgradePrice,400000)]]);
   let calls=0, interrupt=false;
-  const paddle=async (_config,path,body) => {
+  const paddle=async (_config,path,body,method) => {
     if (path.startsWith('/prices/')) return catalog.get(path.split('/').pop());
-    if (path.startsWith('/transactions/')) return mockTransactions.get(path.split('/').pop());
+    if (path.startsWith('/transactions/')) {
+      const txn = mockTransactions.get(path.split('/').pop());
+      if (method === 'PATCH') {
+        assert.deepEqual(body,{status:'canceled'});
+        txn.status='canceled'; txn.updated_at=new Date().toISOString();
+      }
+      return txn;
+    }
     assert.equal(path,'/transactions');
     calls++;
     const selected=catalog.get(body.items[0].price_id);
@@ -280,9 +324,9 @@ test('private payment ledger and signed live payment flow fulfill only the reser
   };
   const handler=makeLiveCheckoutHandler({getConfig:()=>config,getLedger:()=>ledger,getAccess,paddle});
   const webhook=makeLiveWebhook({getConfig:()=>({webhookSecret:secret,apiKey:'live_test'}),getLedger:()=>ledger,paddle});
-  const request=(weddingId,owner,purpose,discountCode) => handler(new Request('https://test.invalid/api/paddle-live?weddingId='+weddingId,{
+  const request=(weddingId,owner,purpose,discountCode,restartTransactionId) => handler(new Request('https://test.invalid/api/paddle-live?weddingId='+weddingId,{
     method:purpose?'POST':'GET',headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json'},
-    ...(purpose?{body:JSON.stringify({purpose,discountCode})}:{}),
+    ...(purpose?{body:JSON.stringify({purpose,discountCode,restartTransactionId})}:{}),
   }));
   const checkout=(transactionId,owner)=>handler(new Request('https://test.invalid/api/paddle-live?transactionId='+transactionId,{headers:{Authorization:'Bearer '+owner}}));
   const deliver=async (event,valid=true)=>{
@@ -494,6 +538,23 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     assert.equal((await deliver(promoDone)).status,200);
     assert.equal((await weddingRow(discounted.id)).status,'published');
     assert.equal((await ledger.list(discounted.id))[0].paid_amount,300000);
+    const abandoned = await createWedding('rsvp');
+    config.promoTest.weddingIds.add(abandoned.id);
+    const abandonedResponse = await request(abandoned.id,abandoned.owner,'purchase','SHAADI2000');
+    assert.equal(abandonedResponse.status,200);
+    const [abandonedReceipt] = await ledger.list(abandoned.id);
+    const abandonedTxn = mockTransactions.get(abandonedReceipt.transaction_id);
+    abandonedTxn.payments = [{status:'action_required',created_at:new Date(Date.now()-3*86400000).toISOString()}];
+    const canceledAbandoned = await request(abandoned.id,abandoned.owner,'purchase',undefined,abandonedReceipt.transaction_id);
+    assert.equal(canceledAbandoned.status,200);
+    assert.equal((await canceledAbandoned.json()).purchase.state,'available');
+    assert.equal((await ledger.list(abandoned.id))[0].state,'canceled');
+    const retryWithoutCoupon = await request(abandoned.id,abandoned.owner,'purchase','');
+    assert.equal(retryWithoutCoupon.status,200);
+    const [retryReceipt] = await ledger.list(abandoned.id);
+    assert.equal(retryReceipt.discount_id,null);
+    assert.equal(mockTransactions.get(retryReceipt.transaction_id).details.totals.grand_total,'500000');
+    assert.equal((await weddingRow(abandoned.id)).payment_status,'unpaid');
     config.zeroCost=false;
     config.promo={code:'SHAADI2000',id:promoId};
     // Count reservations as well as completed payments to protect the shared offer cap.

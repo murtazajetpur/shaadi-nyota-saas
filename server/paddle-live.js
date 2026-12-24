@@ -415,16 +415,21 @@ export function makeLiveCheckoutHandler({
         } else {
           if (!purposes.includes(body?.purpose)) return json({ error: 'Select a valid payment option.' }, 400);
           const kind = body.purpose;
+          const applyingDiscount = body.action === 'apply_discount';
           if (kind === 'upgrade' && purchase?.state === 'review') {
             return json({ error: 'The original payment needs review before an upgrade.' }, 409);
           }
           const previous = kind === 'purchase' ? purchase : upgrade;
-          if (!isEligible(access.wedding, kind)) return json({ error: 'This wedding is no longer eligible for checkout.' }, 409);
+          if (!isEligible(access.wedding, kind) && !(body.restartTransactionId && previous?.state === 'completed')) return json({ error: 'This wedding is no longer eligible for checkout.' }, 409);
           const code = typeof body.discountCode === 'string' ? body.discountCode.trim().toUpperCase() : '';
           if (body.discountCode != null && typeof body.discountCode !== 'string') return json({ error: 'Enter a valid discount code.', code: 'invalid_discount' }, 400);
           const discount = [config.promo, upiTest].find(candidate => candidate?.code === code);
+          if (applyingDiscount && (!code || body.restartTransactionId != null)) return json({ error: 'Enter a discount code to apply.', code: 'invalid_discount' }, 400);
           if (code && (config.zeroCost || !discount || kind !== 'purchase' || access.wedding.package_type !== 'rsvp')) {
             return json({ error: 'This discount code is invalid or unavailable for this plan.', code: 'invalid_discount' }, 400);
+          }
+          if (applyingDiscount && previous && currentStates.includes(previous.state) && (previous.state !== 'open' || previous.discount_id !== discount.id)) {
+            return json({ error: 'Close the existing unpaid checkout before changing its discount.' }, 409);
           }
           let next;
           if (body.restartTransactionId != null) {
@@ -432,24 +437,43 @@ export function makeLiveCheckoutHandler({
               || !transactionPattern.test(body.restartTransactionId ?? '')) {
               return json({ error: 'This checkout changed. Refresh its status before starting again.' }, 409);
             }
-            if (previous.state === 'canceled') {
+            if (['canceled', 'completed', 'processing', 'review'].includes(previous.state)) {
               next = previous;
             } else {
               if (previous.state !== 'open') return json({ error: 'This payment is being processed. Refresh its status before starting again.' }, 409);
               const path = '/transactions/' + previous.transaction_id;
               const transaction = await paddle(config, path);
-              if (!transactionMatches(previous, transaction) || !['draft', 'ready'].includes(transaction.status)
-                || !Array.isArray(transaction.payments) || transaction.payments.some(attempt => !['error', 'canceled', 'dropped'].includes(attempt.status))) {
-                return json({ error: 'This payment may already be processing. Refresh its status before starting again.' }, 409);
+              if (!transactionMatches(previous, transaction)) {
+                return json({ error: 'The checkout details changed. Refresh its status before trying again.' }, 409);
               }
-              try {
-                const canceled = await paddle(config, path, { status: 'canceled' }, 'PATCH');
+              if (['canceled', 'paid', 'completed'].includes(transaction.status)) {
+                next = await observeTransaction(ledger, previous, transaction);
+              } else {
+                // Abandoned customer-action attempts can remain in Paddle's history.
+                // Paddle is the authority for whether an unpaid transaction can be canceled.
+                // Never request cancellation for an authorized, captured or unknown attempt.
+                if (!['draft', 'ready'].includes(transaction.status)
+                  || !Array.isArray(transaction.payments)
+                  || transaction.payments.some(attempt => !['error', 'canceled', 'dropped', 'created', 'action_required', 'pending_no_action_required'].includes(attempt.status))) {
+                  return json({ error: 'Paddle cannot safely close this checkout yet. Refresh its payment status or contact support if it remains unchanged.', code: 'checkout_not_cancelable' }, 409);
+                }
+                let canceled;
+                try {
+                  canceled = await paddle(config, path, { status: 'canceled' }, 'PATCH');
+                } catch {
+                  // A refusal or lost response may coincide with a successful payment
+                  // or cancellation. Look up the original transaction before deciding.
+                  try { canceled = await paddle(config, path); }
+                  catch { return json({ error: 'Could not confirm whether Paddle closed the checkout. Refresh its status before trying again.', code: 'checkout_close_unconfirmed' }, 409); }
+                }
+                if (!transactionMatches(previous, canceled)) {
+                  return json({ error: 'Could not confirm the original checkout. Refresh its payment status.', code: 'checkout_close_unconfirmed' }, 409);
+                }
                 next = await observeTransaction(ledger, previous, canceled);
-              } catch (error) {
-                if (error instanceof PaddleRequestError) return json({ error: 'Could not close this checkout. Refresh its payment status before trying again.' }, 409);
-                throw error;
               }
-              if (next.state !== 'canceled') return json({ error: 'Could not confirm the checkout was closed. Refresh its status.' }, 409);
+              if (!['canceled', 'processing', 'completed', 'review'].includes(next.state)) {
+                return json({ error: 'Paddle has not confirmed cancellation. The original checkout is still open. Refresh its status or contact support if this continues.', code: 'checkout_close_unconfirmed' }, 409);
+              }
             }
           } else {
             next = await createOrResume(ledger, config, paddle, access.wedding, kind, previous, code ? discount : null);
@@ -459,7 +483,10 @@ export function makeLiveCheckoutHandler({
             access = await getAccess(request, config, weddingId);
             if (!access) return json({ error: 'Wedding dashboard access is required.' }, 403);
           }
-          if (!body.restartTransactionId && next?.state === 'open' && next.transaction_id && rowStillEligible(next, access.wedding)) {
+          if (applyingDiscount && next?.state === 'open' && next.discount_id !== discount.id) {
+            return json({ error: 'The checkout changed. Refresh its status before applying a discount.' }, 409);
+          }
+          if (!applyingDiscount && !body.restartTransactionId && next?.state === 'open' && next.transaction_id && rowStillEligible(next, access.wedding)) {
             checkoutPath = '/checkout?' + new URLSearchParams({ _ptxn: next.transaction_id });
           }
         }

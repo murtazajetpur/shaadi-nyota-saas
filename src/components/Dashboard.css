@@ -347,6 +347,24 @@
     font: inherit;
 }
 
+.paddle-discount-input-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+}
+
+.paddle-discount-clear {
+    justify-self: start;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: #73372d;
+    font: inherit;
+    font-size: 0.86rem;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
 .paddle-discount-field small {
     color: #6b6b6b;
     font-weight: 400;

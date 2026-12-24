@@ -4,7 +4,7 @@ import { getPackageDisplayLabel } from '../data/sampleWeddingData';
 import { formatPaddleAmount, type PaddlePayment, type PaddlePurpose } from '../lib/paddleLive';
 
 export default function PaddleLivePayment({
-  payment, busy, error, errorCode, clearError, restrictedTest, hasUnsavedChanges, openCheckout, refresh, changePlan, planChangeError,
+  payment, busy, error, errorCode, clearError, restrictedTest, hasUnsavedChanges, openCheckout, applyDiscount, refresh, changePlan, planChangeError,
 }: {
   payment: PaddlePayment;
   busy: boolean;
@@ -14,12 +14,15 @@ export default function PaddleLivePayment({
   clearError: () => void;
   hasUnsavedChanges: boolean;
   openCheckout: (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string) => Promise<void>;
+  applyDiscount: (purpose: PaddlePurpose, discountCode: string) => Promise<void>;
   refresh: () => void;
   changePlan?: (packageType: 'basic' | 'rsvp') => Promise<void>;
   planChangeError?: string;
 }) {
   const [discountCode, setDiscountCode] = useState('');
+  const discountInputId = useId();
   const invalidDiscount = errorCode === 'invalid_discount';
+  const hasEnteredCode = payment.state === 'available' && Boolean(discountCode.trim());
   const upgrade = payment.purpose === 'upgrade';
   const verified = payment.state === 'verified';
   const review = payment.state === 'review';
@@ -47,7 +50,7 @@ export default function PaddleLivePayment({
           <h3>{upgrade ? 'Upgrade to Pro' : plan + ' wedding website'}</h3>
           {canChangePlan && <p className="paddle-current-plan-summary">{packageDetails[planKey].summary}</p>}
         </div>
-        <strong role="status">{verified ? 'Payment verified' : review ? 'Payment review required' : pending ? 'Confirmation pending' : canOpen ? 'Payment pending' : formatPaddleAmount(total)}</strong>
+        <strong role="status">{verified ? 'Payment verified' : review ? 'Payment review required' : pending ? 'Confirmation pending' : payment.state === 'open' ? 'Checkout open' : payment.state === 'available' ? 'Payment required' : formatPaddleAmount(total)}</strong>
       </div>
       <div className="manual-payment-plan paddle-payment-price">
         <div>
@@ -109,13 +112,20 @@ export default function PaddleLivePayment({
       ) : <>
         {payment.discountAmount && <p>Discount applied: {formatPaddleAmount(payment.discountAmount)} off.</p>}
         {payment.discountAvailable && payment.state === 'available' && (
-          <label className="paddle-discount-field">
-            Discount code (optional)
-            <input type="text" value={discountCode} onChange={event => { setDiscountCode(event.target.value); if (invalidDiscount) clearError(); }}
-              aria-invalid={invalidDiscount || undefined} placeholder="Enter discount code" maxLength={32} disabled={busy} autoComplete="off" />
-            <small>Leave this blank to pay the regular price.</small>
+          <div className="paddle-discount-field">
+            <label htmlFor={discountInputId}>Discount code (optional)</label>
+            <div className="paddle-discount-input-row">
+              <input id={discountInputId} type="text" value={discountCode} onChange={event => { setDiscountCode(event.target.value); if (invalidDiscount) clearError(); }}
+                onKeyDown={event => { if (event.key === 'Enter' && hasEnteredCode && !busy && !hasUnsavedChanges) { event.preventDefault(); void applyDiscount(payment.purpose, discountCode.trim()); } }}
+                aria-invalid={invalidDiscount || undefined} aria-describedby={`${discountInputId}-hint`} placeholder="Enter discount code" maxLength={32} disabled={busy} autoComplete="off" />
+              <button type="button" className="dashboard-primary-btn secondary" disabled={!hasEnteredCode || busy || hasUnsavedChanges}
+                onClick={() => void applyDiscount(payment.purpose, discountCode.trim())}>Apply</button>
+            </div>
+            <small id={`${discountInputId}-hint`}>Apply a code to see the final price, or leave blank to pay the regular price.</small>
+            {discountCode && <button type="button" className="paddle-discount-clear" disabled={busy}
+              onClick={() => { setDiscountCode(''); clearError(); }}>Clear code</button>}
             {invalidDiscount && <span role="alert">{error}</span>}
-          </label>
+          </div>
         )}
         {payment.zeroCost && <p>A test discount reduces the checkout total to ₹0.</p>}
         {verified && <p>{upgrade ? 'Paddle verified the upgrade payment.' : 'Paddle verified the wedding payment.'} {payment.invoiceNumber && <span>Invoice {payment.invoiceNumber}.</span>}</p>}
@@ -129,13 +139,15 @@ export default function PaddleLivePayment({
           ))}</ul>
           <p>Contact support for questions about a refund or adjustment.</p>
         </div>}
-        {payment.canRestart && <p>Close an unpaid checkout to change your payment selection.</p>}
+        {payment.canRestart && <p>{payment.discountAmount
+          ? 'You can remove the discount by closing this unpaid checkout. Once Paddle confirms, you can pay the regular price.'
+          : 'Close an unpaid checkout to change your payment selection.'}</p>}
         {error && !invalidDiscount && <p role="alert">{error}</p>}
         {canOpen && hasUnsavedChanges && <p>Save your wedding changes before opening checkout.</p>}
         <div className="manual-payment-actions">
           {canOpen && (
-            <button className="dashboard-primary-btn" type="button" disabled={busy || hasUnsavedChanges} onClick={() => void openCheckout(payment.purpose, payment.state === 'available' ? discountCode.trim() : undefined)}>
-              {busy ? 'Opening checkout…' : payment.state === 'open' ? 'Resume checkout' : upgrade ? 'Pay for Pro upgrade' : 'Pay securely'}
+            <button className="dashboard-primary-btn" type="button" disabled={busy || hasUnsavedChanges || hasEnteredCode} onClick={() => void openCheckout(payment.purpose)}>
+              {busy ? 'Please wait…' : payment.state === 'open' && !payment.discountAmount ? 'Resume checkout' : upgrade ? 'Pay for Pro upgrade' : 'Pay securely'}
             </button>
           )}
           {invalidDiscount && payment.state === 'available' && (
@@ -147,7 +159,7 @@ export default function PaddleLivePayment({
           {payment.canRestart && payment.transactionId && (
             <button className="dashboard-primary-btn secondary" type="button" disabled={busy}
               onClick={() => { setDiscountCode(''); void openCheckout(payment.purpose, undefined, payment.transactionId); }}>
-              Close unpaid checkout
+              {payment.discountAmount ? 'Close checkout & remove discount' : 'Close unpaid checkout'}
             </button>
           )}
           <button className="dashboard-primary-btn secondary" type="button" disabled={busy} onClick={refresh}>Refresh payment status</button>

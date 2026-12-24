@@ -45,7 +45,7 @@ export const paddleLiveEnabled = import.meta.env.VITE_PADDLE_LIVE_ENABLED === 't
 export const formatPaddleAmount = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount / 100);
 
-type PaymentAction = { purpose: PaddlePurpose; discountCode?: string; restartTransactionId?: string } | { action: 'change_plan'; packageType: 'basic' | 'rsvp' };
+type PaymentAction = { action?: 'apply_discount'; purpose: PaddlePurpose; discountCode?: string; restartTransactionId?: string } | { action: 'change_plan'; packageType: 'basic' | 'rsvp' };
 
 class PaymentRequestError extends Error {
   readonly code?: string;
@@ -137,11 +137,12 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
 
   const openCheckout = (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string) =>
     submitAction({ purpose, discountCode, restartTransactionId });
+  const applyDiscount = (purpose: PaddlePurpose, discountCode: string) => submitAction({ action: 'apply_discount', purpose, discountCode });
   const changePlan = (packageType: 'basic' | 'rsvp') => submitAction({ action: 'change_plan', packageType });
   const clearError = () => setResult(previous => previous?.scope === scope ? { ...previous, error: '', errorCode: undefined, errorPurpose: undefined } : previous);
 
   return { data: scope ? current?.data ?? null : null, checking: Boolean(scope && !current), error: scope ? current?.error ?? '' : '',
-    errorCode: current?.errorCode, errorPurpose: current?.errorPurpose, clearError, busy, openCheckout, changePlan, refresh };
+    errorCode: current?.errorCode, errorPurpose: current?.errorPurpose, clearError, busy, openCheckout, applyDiscount, changePlan, refresh };
 }
 
 type LivePaddle = {

@@ -4387,7 +4387,7 @@ export default function Dashboard({
                                                     changePlan={payment.purpose === 'purchase' && paddle.data?.canChangePlan ? paddle.changePlan : undefined}
                                                     planChangeError={paddle.errorPurpose ? '' : paddle.error}
                                                     clearError={paddle.clearError} hasUnsavedChanges={hasUnsavedChanges || isSavingDashboard}
-                                                    openCheckout={paddle.openCheckout} refresh={paddle.refresh} />
+                                                    openCheckout={paddle.openCheckout} applyDiscount={paddle.applyDiscount} refresh={paddle.refresh} />
                                             ))}
                                             {showPlanUpgrade && !onlineBilling && <RsvpUpgradeCard whatsAppContext={paymentWhatsAppContext} />}
                                         </>
