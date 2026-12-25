@@ -1,7 +1,8 @@
+import { formatRegionalPrice, usePaddleMarket } from '../lib/paddleMarket';
 import { useEffect, useState } from 'react';
 import './MarketingHome.css';
 import { getOptimizedAssetPath } from '../data/assetRegistry';
-import { buildPaymentWhatsAppUrl, packageDetails } from '../data/paymentConfig';
+import { buildPaymentWhatsAppUrl } from '../data/paymentConfig';
 import Section2 from './Section2';
 import { EventSection } from './Section3';
 import type { WeddingEvent } from '../data/sampleWeddingData';
@@ -289,6 +290,7 @@ function toMarketingCouple(story: (typeof storyExamples)[number]) {
 }
 
 export default function MarketingHome() {
+  const { currency, amounts } = usePaddleMarket();
   const [activeStoryIndex, setActiveStoryIndex] = useState(0);
   const [activeEventIndex, setActiveEventIndex] = useState(0);
   const activeStory = storyExamples[activeStoryIndex];
@@ -380,7 +382,7 @@ export default function MarketingHome() {
           <article className="pricing-card">
             <p>Wedding website</p>
             <h3>Basic</h3>
-            <strong>{packageDetails.basic.priceLabel}</strong>
+            <strong>{formatRegionalPrice(amounts.basic, currency)}</strong>
             <ul>
               <li>Cinematic wedding website</li>
               <li>Opening Reveal</li>
@@ -395,7 +397,7 @@ export default function MarketingHome() {
           <article className="pricing-card featured">
             <p>Website + RSVP management</p>
             <h3>Pro</h3>
-            <strong>{packageDetails.rsvp.priceLabel}</strong>
+            <strong>{formatRegionalPrice(amounts.rsvp, currency)}</strong>
             <ul>
               <li>Everything in Basic</li>
               <li>Guest list management</li>
@@ -408,7 +410,7 @@ export default function MarketingHome() {
           </article>
         </div>
         <p className="pricing-note">
-          Build and preview first. When ready, complete your payment from your dashboard to activate your wedding website.
+          Build and preview first. When ready, complete your payment from your dashboard to activate your wedding website. Prices shown in {currency}.
         </p>
       </section>
 

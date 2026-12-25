@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { packageDetails } from '../data/paymentConfig';
 import { getPackageDisplayLabel } from '../data/sampleWeddingData';
+import { formatRegionalPrice, regionalPrices, type PaddleCurrency } from '../lib/paddleMarket';
 import { formatPaddleAmount, type PaddlePayment, type PaddlePurpose } from '../lib/paddleLive';
 
 export default function PaddleLivePayment({
@@ -13,8 +14,8 @@ export default function PaddleLivePayment({
   restrictedTest?: boolean;
   clearError: () => void;
   hasUnsavedChanges: boolean;
-  openCheckout: (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string) => Promise<void>;
-  applyDiscount: (purpose: PaddlePurpose, discountCode: string) => Promise<void>;
+  openCheckout: (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string, expectedCurrency?: PaddleCurrency) => Promise<void>;
+  applyDiscount: (purpose: PaddlePurpose, discountCode: string, expectedCurrency?: PaddleCurrency) => Promise<void>;
   refresh: () => void;
   changePlan?: (packageType: 'basic' | 'rsvp') => Promise<void>;
   planChangeError?: string;
@@ -30,7 +31,10 @@ export default function PaddleLivePayment({
   const canOpen = payment.state === 'available' || payment.state === 'open';
   const adjusted = Boolean(payment.adjustments?.length);
   const total = verified && payment.paidAmount != null ? payment.paidAmount : payment.zeroCost ? 0 : payment.amount - (payment.discountAmount ?? 0);
-  const planKey = upgrade || payment.amount === 500000 ? 'rsvp' : 'basic';
+  const currency = payment.currency ?? 'INR';
+  const market = regionalPrices[currency];
+  const planKey = upgrade || payment.plan === 'rsvp' || (payment.plan === undefined && payment.amount === market.rsvp)
+    ? 'rsvp' : 'basic';
   const plan = getPackageDisplayLabel(planKey);
   const [comparing, setComparing] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<'basic' | 'rsvp'>(planKey);
@@ -50,12 +54,12 @@ export default function PaddleLivePayment({
           <h3>{upgrade ? 'Upgrade to Pro' : plan + ' wedding website'}</h3>
           {canChangePlan && <p className="paddle-current-plan-summary">{packageDetails[planKey].summary}</p>}
         </div>
-        <strong role="status">{verified ? 'Payment verified' : review ? 'Payment review required' : pending ? 'Confirmation pending' : payment.state === 'open' ? 'Checkout open' : payment.state === 'available' ? 'Payment required' : formatPaddleAmount(total)}</strong>
+        <strong role="status">{verified ? 'Payment verified' : review ? 'Payment review required' : pending ? 'Confirmation pending' : payment.state === 'open' ? 'Checkout open' : payment.state === 'available' ? 'Payment required' : formatPaddleAmount(total, currency)}</strong>
       </div>
       <div className="manual-payment-plan paddle-payment-price">
         <div>
           <span>{upgrade ? 'One-time upgrade' : verified ? 'Amount paid' : 'One-time payment'}</span>
-          <strong>{formatPaddleAmount(total)}</strong>
+          <strong>{formatPaddleAmount(total, currency)}</strong>
         </div>
         {canChangePlan && <button type="button" className="dashboard-primary-btn secondary"
           aria-expanded={showComparison} aria-controls={showComparison ? comparisonId : undefined} disabled={busy}
@@ -82,7 +86,7 @@ export default function PaddleLivePayment({
                       <strong>{title}</strong>
                       {current && <span className="paddle-plan-current">Current plan</span>}
                     </span>
-                    <span className="paddle-plan-option-price">{details.priceLabel}<small>one time</small></span>
+                    <span className="paddle-plan-option-price">{formatRegionalPrice(market[option], currency)}<small>one time</small></span>
                   </label>
                   <ul className="paddle-plan-features">
                     {details.features.map(feature => <li key={feature}>{feature}</li>)}
@@ -93,7 +97,7 @@ export default function PaddleLivePayment({
           </fieldset>
           {selectedPlan !== planKey && (
             <div className="paddle-plan-change-summary" role="status">
-              <strong>Switch to {getPackageDisplayLabel(selectedPlan)} · {packageDetails[selectedPlan].priceLabel}</strong>
+              <strong>Switch to {getPackageDisplayLabel(selectedPlan)} · {formatRegionalPrice(market[selectedPlan], currency)}</strong>
               <p>{selectedPlan === 'basic'
                 ? 'Guest management, personalized invitations and RSVP reporting will be unavailable on Basic. Your saved wedding details and guest data will be retained.'
                 : 'Pro includes guest management, personalized invitations and RSVP reporting. Your saved wedding details will be retained.'}</p>
@@ -110,16 +114,16 @@ export default function PaddleLivePayment({
           </div>
         </section>
       ) : <>
-        {payment.discountAmount && <p>Discount applied: {formatPaddleAmount(payment.discountAmount)} off.</p>}
+        {payment.discountAmount && <p>Discount applied: {formatPaddleAmount(payment.discountAmount, currency)} off.</p>}
         {payment.discountAvailable && payment.state === 'available' && (
           <div className="paddle-discount-field">
             <label htmlFor={discountInputId}>Discount code (optional)</label>
             <div className="paddle-discount-input-row">
               <input id={discountInputId} type="text" value={discountCode} onChange={event => { setDiscountCode(event.target.value); if (invalidDiscount) clearError(); }}
-                onKeyDown={event => { if (event.key === 'Enter' && hasEnteredCode && !busy && !hasUnsavedChanges) { event.preventDefault(); void applyDiscount(payment.purpose, discountCode.trim()); } }}
+                onKeyDown={event => { if (event.key === 'Enter' && hasEnteredCode && !busy && !hasUnsavedChanges) { event.preventDefault(); void applyDiscount(payment.purpose, discountCode.trim(), currency); } }}
                 aria-invalid={invalidDiscount || undefined} aria-describedby={`${discountInputId}-hint`} placeholder="Enter discount code" maxLength={32} disabled={busy} autoComplete="off" />
               <button type="button" className="dashboard-primary-btn secondary" disabled={!hasEnteredCode || busy || hasUnsavedChanges}
-                onClick={() => void applyDiscount(payment.purpose, discountCode.trim())}>Apply</button>
+                onClick={() => void applyDiscount(payment.purpose, discountCode.trim(), currency)}>Apply</button>
             </div>
             <small id={`${discountInputId}-hint`}>Apply a code to see the final price, or leave blank to pay the regular price.</small>
             {discountCode && <button type="button" className="paddle-discount-clear" disabled={busy}
@@ -146,19 +150,19 @@ export default function PaddleLivePayment({
         {canOpen && hasUnsavedChanges && <p>Save your wedding changes before opening checkout.</p>}
         <div className="manual-payment-actions">
           {canOpen && (
-            <button className="dashboard-primary-btn" type="button" disabled={busy || hasUnsavedChanges || hasEnteredCode} onClick={() => void openCheckout(payment.purpose)}>
+            <button className="dashboard-primary-btn" type="button" disabled={busy || hasUnsavedChanges || hasEnteredCode} onClick={() => void openCheckout(payment.purpose, undefined, undefined, currency)}>
               {busy ? 'Please wait…' : payment.state === 'open' && !payment.discountAmount ? 'Resume checkout' : upgrade ? 'Pay for Pro upgrade' : 'Pay securely'}
             </button>
           )}
           {invalidDiscount && payment.state === 'available' && (
             <button className="dashboard-primary-btn secondary" type="button" disabled={busy || hasUnsavedChanges}
-              onClick={() => { setDiscountCode(''); clearError(); void openCheckout(payment.purpose, ''); }}>
+              onClick={() => { setDiscountCode(''); clearError(); void openCheckout(payment.purpose, '', undefined, currency); }}>
               Continue without discount code
             </button>
           )}
           {payment.canRestart && payment.transactionId && (
             <button className="dashboard-primary-btn secondary" type="button" disabled={busy}
-              onClick={() => { setDiscountCode(''); void openCheckout(payment.purpose, undefined, payment.transactionId); }}>
+              onClick={() => { setDiscountCode(''); void openCheckout(payment.purpose, undefined, payment.transactionId, currency); }}>
               {payment.discountAmount ? 'Close checkout & remove discount' : 'Close unpaid checkout'}
             </button>
           )}

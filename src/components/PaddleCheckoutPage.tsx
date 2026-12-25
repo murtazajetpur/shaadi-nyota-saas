@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import AuthPage from './AuthPage';
+import PaymentProgress from './PaymentProgress';
 import { useAuth } from '../context/authContextState';
 import { getCheckoutState, loadLiveCheckout, onLiveCheckoutEvent, paddleLiveEnabled, type PaddleCheckoutState } from '../lib/paddleLive';
 
-type CheckoutPhase = 'loading' | 'open' | 'pending' | 'verified' | 'review' | 'closed' | 'unavailable' | 'error';
+type CheckoutPhase = 'loading' | 'opening' | 'open' | 'pending' | 'delayed' | 'verified' | 'review' | 'closed' | 'unavailable' | 'error';
 const copy: Record<CheckoutPhase, string> = {
   loading: 'Checking your payment link…',
+  opening: 'Opening secure checkout…',
   open: 'Complete your payment in the secure checkout.',
-  pending: 'Waiting for Paddle to verify your payment.',
+  pending: 'Confirming your payment with Paddle…',
+  delayed: 'Payment confirmation is taking longer than expected. Check the status before trying to pay again.',
   verified: 'Payment verified. Your wedding dashboard is ready.',
   review: 'Your payment requires review. Contact Shaadi Nyota before paying again.',
   closed: 'Checkout closed. You can reopen it whenever you are ready.',
@@ -20,6 +23,7 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
   const [checkout, setCheckout] = useState<PaddleCheckoutState | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const opened = useRef(false);
+  const checking = useRef(false);
   const awaitingConfirmation = useRef(false);
   const refresh = () => setRefreshVersion(version => version + 1);
 
@@ -39,6 +43,7 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
 
   useEffect(() => {
     const controller = new AbortController();
+    checking.current = true;
     void (async () => {
       try {
         const state = await getCheckoutState(transactionId, token, controller.signal);
@@ -48,25 +53,33 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
         if (state.payment.state === 'verified') { setPhase('verified'); return; }
         if (state.payment.state === 'review') { setPhase('review'); return; }
         if (state.payment.state === 'available') { setPhase('unavailable'); return; }
-        if (state.payment.state === 'pending' || awaitingConfirmation.current) { setPhase('pending'); return; }
+        if (state.payment.state === 'pending' || awaitingConfirmation.current) {
+          setPhase(previous => previous === 'delayed' ? previous : 'pending');
+          return;
+        }
         if (!opened.current) {
           if (!state.clientToken) throw new Error('Checkout token is missing.');
           opened.current = true;
+          setPhase('opening');
           try { await loadLiveCheckout(state.clientToken); }
           catch (error) { opened.current = false; throw error; }
-          if (!controller.signal.aborted && !awaitingConfirmation.current) {
-            setPhase(previous => previous === 'closed' ? previous : 'open');
-          }
         }
       } catch { if (!controller.signal.aborted) setPhase('error'); }
+      finally { if (!controller.signal.aborted) checking.current = false; }
     })();
     return () => controller.abort();
   }, [transactionId, token, refreshVersion]);
 
   useEffect(() => {
+    if (phase !== 'opening') return;
+    const timer = window.setTimeout(() => setPhase(previous => previous === 'opening' ? 'error' : previous), 20000);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
+  useEffect(() => {
     if (phase !== 'pending') return;
-    const timer = window.setInterval(refresh, 4500);
-    const stop = window.setTimeout(() => window.clearInterval(timer), 90000);
+    const timer = window.setInterval(() => { if (!checking.current) refresh(); }, 4500);
+    const stop = window.setTimeout(() => setPhase(previous => previous === 'pending' ? 'delayed' : previous), 90000);
     return () => { window.clearInterval(timer); window.clearTimeout(stop); };
   }, [phase]);
 
@@ -77,11 +90,21 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
     return () => window.clearTimeout(timer);
   }, [phase, checkout?.dashboardPath]);
 
+  const progress = phase === 'loading' || phase === 'opening' || phase === 'pending';
+
   return (
     <>
-      <p className="auth-copy" role={phase === 'error' || phase === 'review' ? 'alert' : 'status'}>{copy[phase]}</p>
+      {progress ? <PaymentProgress className="auth-copy">{copy[phase]}</PaymentProgress>
+        : phase === 'verified' && checkout?.dashboardPath ? (
+          <PaymentProgress className="auth-copy">Payment verified. Returning to your wedding dashboard…</PaymentProgress>
+        ) : <p className="auth-copy" role={phase === 'error' || phase === 'review' ? 'alert' : 'status'}>{copy[phase]}</p>}
       {(phase === 'closed' || phase === 'error') && <button className="dashboard-primary-btn secondary" type="button" onClick={() => window.location.reload()}>Reopen checkout</button>}
-      {(phase === 'error' || phase === 'pending') && <button className="dashboard-primary-btn secondary" type="button" onClick={refresh}>Refresh payment status</button>}
+      {(phase === 'error' || phase === 'pending' || phase === 'delayed') && (
+        <button className="dashboard-primary-btn secondary" type="button" onClick={() => {
+          if (phase === 'delayed') setPhase('pending');
+          refresh();
+        }}>Refresh payment status</button>
+      )}
       <p className="auth-switch"><a href={checkout?.dashboardPath ?? '/dashboard'}>Back to wedding dashboard</a></p>
     </>
   );
@@ -106,10 +129,9 @@ export default function PaddleCheckoutPage() {
           <CheckoutTransaction key={transactionId} transactionId={transactionId} token={session.access_token} />
         ) : (
           <>
-            <p className="auth-copy" role="status">
-              {!paddleLiveEnabled ? 'Online checkout is available only to selected test accounts.'
-                : transactionId ? 'Checking your sign-in…' : 'Open a payment link from your wedding dashboard.'}
-            </p>
+            {paddleLiveEnabled && transactionId ? <PaymentProgress className="auth-copy">Checking your sign-in…</PaymentProgress>
+              : <p className="auth-copy" role="status">{paddleLiveEnabled ? 'Open a payment link from your wedding dashboard.'
+                : 'Online checkout is available only to selected test accounts.'}</p>}
             <p className="auth-switch"><a href="/dashboard">Back to wedding dashboard</a></p>
           </>
         )}

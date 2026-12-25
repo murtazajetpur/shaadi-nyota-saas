@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PackageType, PaymentStatus, WeddingStatus } from '../data/sampleWeddingData';
+import { formatRegionalPrice, type PaddleCurrency } from './paddleMarket';
 
 export type PaddlePurpose = 'purchase' | 'upgrade';
 export type PaddlePayment = {
   purpose: PaddlePurpose;
   state: 'available' | 'open' | 'pending' | 'verified' | 'review';
   amount: number;
+  currency?: PaddleCurrency;
+  plan?: PackageType;
   zeroCost: boolean;
   discountAvailable?: boolean;
   canRestart?: boolean;
@@ -42,10 +45,10 @@ export type PaddleCheckoutState = {
 
 export const paddleLiveEnabled = import.meta.env.VITE_PADDLE_LIVE_ENABLED === 'true';
 
-export const formatPaddleAmount = (amount: number) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount / 100);
+export const formatPaddleAmount = (amount: number, currency: PaddleCurrency = 'INR') =>
+  formatRegionalPrice(amount, currency, true);
 
-type PaymentAction = { action?: 'apply_discount'; purpose: PaddlePurpose; discountCode?: string; restartTransactionId?: string } | { action: 'change_plan'; packageType: 'basic' | 'rsvp' };
+type PaymentAction = { action?: 'apply_discount'; purpose: PaddlePurpose; discountCode?: string; restartTransactionId?: string; expectedCurrency?: PaddleCurrency } | { action: 'change_plan'; packageType: 'basic' | 'rsvp' };
 
 class PaymentRequestError extends Error {
   readonly code?: string;
@@ -79,7 +82,8 @@ type DashboardResult = { scope: string; data: PaddleDashboardState | null; error
 export function useLivePaddlePayment(weddingId?: string, token?: string) {
   const scope = paddleLiveEnabled && weddingId && token ? weddingId + ':' + token : '';
   const [result, setResult] = useState<DashboardResult | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [activeMessage, setActiveMessage] = useState('');
+  const busy = Boolean(activeMessage);
   const [refreshing, setRefreshing] = useState(0);
   const requestLock = useRef(false);
   const revision = useRef(0);
@@ -115,7 +119,9 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
   async function submitAction(action: PaymentAction) {
     if (!scope || !weddingId || !token || requestLock.current) return;
     requestLock.current = true;
-    setBusy(true);
+    setActiveMessage(action.action === 'apply_discount' ? 'Applying your discount…'
+      : action.action === 'change_plan' ? 'Updating your plan…'
+        : action.restartTransactionId ? 'Closing the unpaid checkout…' : 'Preparing secure checkout…');
     const version = ++revision.current;
     try {
       const data = await requestPayment<PaddleDashboardState>(new URLSearchParams({ weddingId }), token, action);
@@ -131,18 +137,19 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
       }
     } finally {
       requestLock.current = false;
-      setBusy(false);
+      setActiveMessage('');
     }
   }
 
-  const openCheckout = (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string) =>
-    submitAction({ purpose, discountCode, restartTransactionId });
-  const applyDiscount = (purpose: PaddlePurpose, discountCode: string) => submitAction({ action: 'apply_discount', purpose, discountCode });
+  const openCheckout = (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string, expectedCurrency?: PaddleCurrency) =>
+    submitAction({ purpose, discountCode, restartTransactionId, expectedCurrency });
+  const applyDiscount = (purpose: PaddlePurpose, discountCode: string, expectedCurrency?: PaddleCurrency) =>
+    submitAction({ action: 'apply_discount', purpose, discountCode, expectedCurrency });
   const changePlan = (packageType: 'basic' | 'rsvp') => submitAction({ action: 'change_plan', packageType });
   const clearError = () => setResult(previous => previous?.scope === scope ? { ...previous, error: '', errorCode: undefined, errorPurpose: undefined } : previous);
 
   return { data: scope ? current?.data ?? null : null, checking: Boolean(scope && !current), error: scope ? current?.error ?? '' : '',
-    errorCode: current?.errorCode, errorPurpose: current?.errorPurpose, clearError, busy, openCheckout, applyDiscount, changePlan, refresh };
+    errorCode: current?.errorCode, errorPurpose: current?.errorPurpose, clearError, busy, activeMessage, openCheckout, applyDiscount, changePlan, refresh };
 }
 
 type LivePaddle = {

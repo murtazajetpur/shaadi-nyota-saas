@@ -1,0 +1,28 @@
+.payment-progress {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+}
+
+.payment-progress::before {
+    content: '';
+    box-sizing: border-box;
+    flex: 0 0 1em;
+    height: 1em;
+    border: 2px solid currentColor;
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+    animation: payment-progress-spin 0.8s linear infinite;
+}
+
+@keyframes payment-progress-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .payment-progress::before {
+        animation: none;
+    }
+}

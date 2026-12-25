@@ -7,6 +7,8 @@ import {
   makeLiveCheckoutHandler, makeLiveWebhook, readLiveCheckoutConfig, readLiveWebhookConfig,
   createLiveLedger, hasValidPaddleSignature, validCatalogPrice, completedPaymentMatches,
 } from '../server/paddle-live.js';
+import { currencyForCountry } from '../server/paddle-market.js';
+import marketPrices from '../src/data/paddleMarketPrices.json' with { type: 'json' };
 
 const port = Number(process.env.PADDLE_LIVE_TEST_PG_PORT);
 const sql = name => readFile(new URL('../supabase/' + name, import.meta.url), 'utf8');
@@ -31,9 +33,16 @@ const sign = (payload, time = Date.now()) => {
   return { raw, signature };
 };
 const makeEvent = (event_type, data, date = new Date()) => ({ event_id: id('evt_'), event_type, occurred_at: date.toISOString(), data });
-const price = (priceId, amount) => ({
+const price = (priceId, amount, currency = 'INR') => ({
   id: priceId, status: 'active', billing_cycle: null, tax_mode: 'internal',
-  unit_price: { currency_code: 'INR', amount: String(amount) }, unit_price_overrides: [], quantity: { minimum:1, maximum:1 },
+  unit_price: { currency_code: currency, amount: String(amount) }, unit_price_overrides: [], quantity: { minimum:1, maximum:1 },
+});
+
+test('international checkout selects India, the UK, the eurozone or USD fallback', () => {
+  const markets = { IN:'INR', GB:'GBP', US:'USD', DE:'EUR', IE:'EUR', CH:'USD', AE:'USD', JP:'USD' };
+  for (const [country,currency] of Object.entries(markets)) assert.equal(currencyForCountry(country),currency);
+  assert.equal(currencyForCountry(null),'USD');
+  assert.equal(readLiveCheckoutConfig({...env,PADDLE_LIVE_INTERNATIONAL_ENABLED:'true'}).internationalPrices,null);
 });
 
 test('live checkout requires production, separate live secrets and explicit test wedding IDs; webhook remains available if checkout is stopped', () => {
@@ -307,9 +316,9 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     const selected=catalog.get(body.items[0].price_id);
     const total=body.discount?'0':body.discount_id===upiId?'6000':body.discount_id?String(Number(selected.unit_price.amount)*60/100):selected.unit_price.amount;
     const transaction={
-      id:id('txn_'), status:'draft', currency_code:'INR', collection_mode:'automatic', subscription_id:null,
+      id:id('txn_'), status:'draft', currency_code:body.currency_code, collection_mode:'automatic', subscription_id:null,
       custom_data:body.custom_data, items:[{quantity:1,price:selected}], discount_id:body.discount ? id('dsc_') : body.discount_id ?? null,
-      details:{totals:{currency_code:'INR',total,grand_total:total,balance:'0'}},
+      details:{totals:{currency_code:body.currency_code,total,grand_total:total,balance:'0'}},
       payments:[], updated_at:new Date().toISOString(),
     };
     mockTransactions.set(transaction.id,transaction);
@@ -324,9 +333,9 @@ test('private payment ledger and signed live payment flow fulfill only the reser
   };
   const handler=makeLiveCheckoutHandler({getConfig:()=>config,getLedger:()=>ledger,getAccess,paddle});
   const webhook=makeLiveWebhook({getConfig:()=>({webhookSecret:secret,apiKey:'live_test'}),getLedger:()=>ledger,paddle});
-  const request=(weddingId,owner,purpose,discountCode,restartTransactionId,action) => handler(new Request('https://test.invalid/api/paddle-live?weddingId='+weddingId,{
-    method:purpose?'POST':'GET',headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json'},
-    ...(purpose?{body:JSON.stringify({purpose,discountCode,restartTransactionId,action})}:{}),
+  const request=(weddingId,owner,purpose,discountCode,restartTransactionId,action,country='IN',expectedCurrency) => handler(new Request('https://test.invalid/api/paddle-live?weddingId='+weddingId,{
+    method:purpose?'POST':'GET',headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json','x-vercel-ip-country':country},
+    ...(purpose?{body:JSON.stringify({purpose,discountCode,restartTransactionId,action,expectedCurrency})}:{}),
   }));
   const checkout=(transactionId,owner)=>handler(new Request('https://test.invalid/api/paddle-live?transactionId='+transactionId,{headers:{Authorization:'Bearer '+owner}}));
   const deliver=async (event,valid=true)=>{
@@ -673,6 +682,58 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     config.publicEnabled = true;
     assert.equal((await (await request(paidBasicCustomer.id,paidBasicCustomer.owner)).json()).upgrade.state,'review');
     assert.equal((await weddingRow(paidBasicCustomer.id)).package_type,'basic');
+
+    const internationalMigration = await sql('add_paddle_international_currency.sql');
+    await db.query(internationalMigration); await db.query(internationalMigration);
+    const internationalEnv = {...env, PADDLE_LIVE_PUBLIC_ENABLED:'true',PADDLE_LIVE_INTERNATIONAL_ENABLED:'true',
+      PADDLE_LIVE_PROMO_CODE:'SHAADI2000',PADDLE_LIVE_PROMO_DISCOUNT_ID:id('dsc_')};
+    for (const currency of ['USD','GBP','EUR']) {
+      for (const [label,choice] of [['BASIC','basic'],['PRO','rsvp'],['UPGRADE','upgrade']]) {
+        const priceId = id('pri_');
+        internationalEnv[`PADDLE_LIVE_${currency}_${label}_PRICE_ID`] = priceId;
+        catalog.set(priceId,price(priceId,marketPrices[currency][choice],currency));
+      }
+    }
+    Object.assign(config,readLiveCheckoutConfig(internationalEnv),{weddingIds:config.weddingIds});
+    const domesticAfterMigration = await createWedding('basic','draft','unpaid',false);
+    const domestic = await request(domesticAfterMigration.id,domesticAfterMigration.owner,'purchase');
+    assert.equal(domestic.status,200);
+    assert.equal((await domestic.json()).purchase.currency,'INR');
+    for (const [country,currency] of [['US','USD'],['GB','GBP'],['FR','EUR'],['AE','USD']]) {
+      const proBuyer = await createWedding('rsvp','draft','unpaid',false);
+      const proResponse = await request(proBuyer.id,proBuyer.owner,'purchase','SHAADI2000',undefined,'apply_discount',country,currency);
+      assert.equal(proResponse.status,200);
+      const {purchase:proQuote} = await proResponse.json();
+      assert.equal(proQuote.currency,currency);
+      assert.equal(proQuote.amount,9900);
+      assert.equal(proQuote.amount-proQuote.discountAmount,5940);
+      const proTransaction = mockTransactions.get(proQuote.transactionId);
+      assert.equal(proTransaction.details.totals.grand_total,'5940');
+      assert.equal((await deliver(complete({...proTransaction,payments:[{status:'captured'}]}))).status,200);
+      assert.equal((await weddingRow(proBuyer.id)).payment_status,'paid');
+
+      const basicBuyer = await createWedding('basic','draft','unpaid',false);
+      const basicResponse = await request(basicBuyer.id,basicBuyer.owner,'purchase',undefined,undefined,undefined,country,currency);
+      const {purchase:basicQuote} = await basicResponse.json();
+      assert.equal(basicQuote.currency,currency);
+      assert.equal(basicQuote.amount,1900);
+      assert.equal((await deliver(complete(mockTransactions.get(basicQuote.transactionId)))).status,200);
+      const wrongCurrency = await request(basicBuyer.id,basicBuyer.owner,'upgrade','SHAADI2000',undefined,'apply_discount','IN','INR');
+      assert.equal(wrongCurrency.status,409);
+      const upgradeResponse = await request(basicBuyer.id,basicBuyer.owner,'upgrade','SHAADI2000',undefined,'apply_discount','IN',currency);
+      assert.equal(upgradeResponse.status,200);
+      const {upgrade:upgradeQuote} = await upgradeResponse.json();
+      assert.equal(upgradeQuote.currency,currency);
+      assert.equal(upgradeQuote.amount,8000);
+      assert.equal(upgradeQuote.amount-upgradeQuote.discountAmount,4800);
+      const internationalTxn = mockTransactions.get(upgradeQuote.transactionId);
+      const upgradeEvent = complete({...internationalTxn,payments:[{status:'captured'}]});
+      const internationalReceipt = (await ledger.list(basicBuyer.id)).find(row => row.purpose === 'upgrade');
+      assert.equal(internationalReceipt.currency_code,currency);
+      assert.equal(completedPaymentMatches(internationalReceipt, {...upgradeEvent.data,currency_code:'INR'}),false);
+      assert.equal((await deliver(upgradeEvent)).status,200);
+      assert.equal((await weddingRow(basicBuyer.id)).package_type,'rsvp');
+    }
 
     assert.deepEqual(await weddingRow(manual.id),manualSnapshot);
 

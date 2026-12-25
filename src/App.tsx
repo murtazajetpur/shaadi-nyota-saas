@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { Clock3, Link2Off, ShieldAlert } from 'lucide-react';
+import PaymentProgress from './components/PaymentProgress';
 import './App.css';
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/authContextState';
@@ -300,17 +301,20 @@ function AccessMessage({
   title,
   message,
   action,
+  showPaymentProgress = false,
 }: {
   title: string;
   message: string;
   action?: ReactNode;
+  showPaymentProgress?: boolean;
 }) {
   return (
     <main className="auth-page">
       <section className="auth-card">
         <p className="auth-eyebrow">Shaadi Nyota</p>
         <h1>{title}</h1>
-        <p className="auth-copy">{message}</p>
+        {showPaymentProgress ? <PaymentProgress className="auth-copy">{message}</PaymentProgress>
+          : <p className="auth-copy">{message}</p>}
         {action}
       </section>
     </main>
@@ -819,7 +823,11 @@ function AppRoutes() {
   }
 
   if (firstSegment === 'checkout' && pathParts.length === 1) {
-    return <PaddleCheckoutPage />;
+    return (
+      <Suspense fallback={<AccessMessage title="Secure checkout" message="Loading checkout…" showPaymentProgress />}>
+        <PaddleCheckoutPage />
+      </Suspense>
+    );
   }
 
   if (isTemplateDemo) {

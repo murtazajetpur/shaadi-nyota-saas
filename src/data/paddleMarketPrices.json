@@ -1,0 +1,6 @@
+{
+  "INR": { "basic": 100000, "rsvp": 500000, "upgrade": 400000 },
+  "USD": { "basic": 1900, "rsvp": 9900, "upgrade": 8000 },
+  "GBP": { "basic": 1900, "rsvp": 9900, "upgrade": 8000 },
+  "EUR": { "basic": 1900, "rsvp": 9900, "upgrade": 8000 }
+}
