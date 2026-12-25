@@ -48,15 +48,21 @@ export function readLiveCheckoutConfig(env) {
   const promoCode = env.PADDLE_LIVE_PROMO_CODE?.trim().toUpperCase();
   const promoId = env.PADDLE_LIVE_PROMO_DISCOUNT_ID;
   const promoAmount = Number(env.PADDLE_LIVE_PROMO_AMOUNT_MINOR ?? '200000');
+  const promoPercentSetting = env.PADDLE_LIVE_PROMO_PERCENT
+    ?? (['SHAADI2000', 'SHADI2000'].includes(promoCode) ? '40' : undefined);
+  const promoPercent = Number(promoPercentSetting);
+  const percentagePromo = Number.isInteger(promoPercent) && promoPercent > 0 && promoPercent < 100;
+  const proDiscount = promoPercentSetting === undefined ? promoAmount : catalogAmounts.rsvp * promoPercent / 100;
   const promoLimit = Number(env.PADDLE_LIVE_PROMO_MAX_USES ?? '20');
   const promo = promoCode && promoCode.length <= 32 && discountPattern.test(promoId ?? '')
-    && Number.isSafeInteger(promoAmount) && promoAmount > 0 && promoAmount < catalogAmounts.rsvp
+    && (promoPercentSetting === undefined || percentagePromo)
+    && Number.isSafeInteger(proDiscount) && proDiscount > 0 && proDiscount < catalogAmounts.rsvp
     && Number.isSafeInteger(promoLimit) && promoLimit > 0 && promoLimit <= 2147483647
-    ? { code: promoCode, id: promoId, total: catalogAmounts.rsvp - promoAmount, limit: promoLimit } : null;
+    ? { code: promoCode, id: promoId, total: catalogAmounts.rsvp - proDiscount, limit: promoLimit } : null;
   const upgradePromoWeddingId = env.PADDLE_LIVE_UPGRADE_PROMO_TEST_WEDDING_ID?.trim().toLowerCase();
-  const upgradePromo = promo?.code === 'SHAADI2000' && promoAmount === 200000
+  const upgradePromo = promo && percentagePromo
     ? { ...promo, testWeddingId: uuidPattern.test(upgradePromoWeddingId ?? '') ? upgradePromoWeddingId : null,
-      total: catalogAmounts.upgrade - promoAmount } : null;
+      total: catalogAmounts.upgrade * (100 - promoPercent) / 100 } : null;
   const promoWeddings = [env.PADDLE_LIVE_PROMO_TEST_WEDDING_ID, env.PADDLE_LIVE_PROMO_TEST_WEDDING_IDS]
     .filter(Boolean).join(',').split(',').map(id => id.trim().toLowerCase()).filter(Boolean);
   const validPromoWeddings = promoWeddings.every(id => uuidPattern.test(id)) ? promoWeddings : [];
@@ -124,7 +130,9 @@ export function createLiveLedger(db) {
       await db.query('select shaadi_paddle_live.reject_creation($1)', [requestId]);
     },
     async observe(row, transaction, outcome, event, issue = null) {
-      const total = minorAmount(transaction.details?.totals?.total);
+      const paymentObserved = ['paid', 'completed'].includes(transaction.status)
+        || transaction.payments?.some(attempt => attempt.status === 'captured');
+      const total = paymentObserved ? minorAmount(transaction.details?.totals?.total) : null;
       const { rows } = await db.query('select shaadi_paddle_live.record_transaction($1,$2,$3,$4,$5,$6,$7,$8,$9) as receipt',
         [row.request_id, transaction.id, outcome, total, transaction.invoice_number || null,
           timestamp(event?.occurred_at ?? transaction.updated_at), event?.event_id ?? null, event?.event_type ?? null, issue]);
@@ -295,7 +303,16 @@ function controls(wedding) {
 }
 
 async function reconcile(ledger, config, paddle, row) {
-  if (!row?.transaction_id || !recoverableStates.includes(row.state)) return row;
+  if (!row?.transaction_id) return row;
+  if (row.state === 'review' && row.review_reason === 'closed_payment_completed' && !row.invoice_number && !row.completed_at) {
+    const transaction = await paddle(config, '/transactions/' + row.transaction_id);
+    if (transactionMatches(row, transaction) && transaction.status === 'canceled'
+      && Array.isArray(transaction.payments) && transaction.payments.length === 0 && !transaction.invoice_number) {
+      return ledger.observe(row, transaction, 'confirmed_unpaid_canceled');
+    }
+    return row;
+  }
+  if (!recoverableStates.includes(row.state)) return row;
   return observeTransaction(ledger, row, await paddle(config, '/transactions/' + row.transaction_id));
 }
 

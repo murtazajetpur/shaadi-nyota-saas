@@ -305,7 +305,7 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     assert.equal(path,'/transactions');
     calls++;
     const selected=catalog.get(body.items[0].price_id);
-    const total=body.discount?'0':body.discount_id===upiId?'6000':body.discount_id?String(Number(selected.unit_price.amount)-200000):selected.unit_price.amount;
+    const total=body.discount?'0':body.discount_id===upiId?'6000':body.discount_id?String(Number(selected.unit_price.amount)*60/100):selected.unit_price.amount;
     const transaction={
       id:id('txn_'), status:'draft', currency_code:'INR', collection_mode:'automatic', subscription_id:null,
       custom_data:body.custom_data, items:[{quantity:1,price:selected}], discount_id:body.discount ? id('dsc_') : body.discount_id ?? null,
@@ -548,12 +548,18 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     await db.query(upgradeDiscountMigration); await db.query(upgradeDiscountMigration);
     assert.deepEqual(await ledger.list(discounted.id),existingPromoReceipts);
     assert.deepEqual(await weddingRow(paidBasicPilot.id),paidBasicRow);
-    await assert.rejects(ledger.reserve(paidBasicRow,'upgrade',upgradePrice,400000,false,randomUUID(),promoId,300000,20), {code:'22023'});
+    await assert.rejects(ledger.reserve(paidBasicRow,'upgrade',upgradePrice,400000,false,randomUUID(),promoId,240000,20), {code:'22023'});
+    const percentageMigration = await sql('allow_paddle_percentage_upgrade_totals.sql');
+    await db.query(percentageMigration); await db.query(percentageMigration);
+    assert.deepEqual(await ledger.list(discounted.id),existingPromoReceipts);
     const upgradeTestEnv = {...env,PADDLE_LIVE_PROMO_CODE:'SHAADI2000',PADDLE_LIVE_PROMO_DISCOUNT_ID:promoId,
       PADDLE_LIVE_UPGRADE_PROMO_TEST_WEDDING_ID:paidBasicPilot.id};
-    assert.equal(readLiveCheckoutConfig({...upgradeTestEnv,PADDLE_LIVE_PROMO_AMOUNT_MINOR:'100000'}).upgradePromo,null);
+    assert.equal(readLiveCheckoutConfig({...upgradeTestEnv,PADDLE_LIVE_PROMO_PERCENT:'100'}).upgradePromo,null);
+    const futurePromo = readLiveCheckoutConfig({...upgradeTestEnv,PADDLE_LIVE_PROMO_CODE:'CELEBRATE25',PADDLE_LIVE_PROMO_PERCENT:'25'});
+    assert.equal(futurePromo.publicPromo.total,375000);
+    assert.equal(futurePromo.upgradePromo.total,300000);
     config.upgradePromo = readLiveCheckoutConfig(upgradeTestEnv).upgradePromo;
-    assert.equal(config.upgradePromo.total,200000);
+    assert.equal(config.upgradePromo.total,240000);
     assert.equal((await request(paidBasicCustomer.id,paidBasicCustomer.owner,'upgrade','SHAADI2000',undefined,'apply_discount')).status,404);
     assert.equal((await ledger.list(paidBasicCustomer.id)).length,0);
     const initialUpgrade = (await (await request(paidBasicPilot.id,paidBasicPilot.owner)).json()).upgrade;
@@ -565,11 +571,11 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     assert.equal(applyUpgrade.status,200);
     const appliedUpgrade = await applyUpgrade.json();
     assert.equal(appliedUpgrade.checkoutPath,undefined);
-    assert.equal(appliedUpgrade.upgrade.amount-appliedUpgrade.upgrade.discountAmount,200000);
+    assert.equal(appliedUpgrade.upgrade.amount-appliedUpgrade.upgrade.discountAmount,240000);
     const [pilotReceipt] = await ledger.list(paidBasicPilot.id);
     const pilotTransaction = mockTransactions.get(pilotReceipt.transaction_id);
     assert.equal(pilotTransaction.items[0].price.id,upgradePrice);
-    assert.equal(pilotTransaction.details.totals.grand_total,'200000');
+    assert.equal(pilotTransaction.details.totals.grand_total,'240000');
     const resumeUpgrade = await request(paidBasicPilot.id,paidBasicPilot.owner,'upgrade');
     assert.ok((await resumeUpgrade.json()).checkoutPath.startsWith('/checkout?_ptxn='));
     const upgradeDone = complete(pilotTransaction);
@@ -581,7 +587,7 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     assert.equal(upgradedPilot.status,'published');
     const [pilotPaid] = await ledger.list(paidBasicPilot.id);
     assert.equal(pilotPaid.state,'completed');
-    assert.equal(pilotPaid.paid_amount,200000);
+    assert.equal(pilotPaid.paid_amount,240000);
 
     config.upgradePromo = readLiveCheckoutConfig({...upgradeTestEnv,PADDLE_LIVE_PUBLIC_ENABLED:'true',
       PADDLE_LIVE_UPGRADE_PROMO_TEST_WEDDING_ID:undefined}).upgradePromo;
@@ -592,11 +598,25 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     const publicUpgrade = await request(paidBasicCustomer.id,paidBasicCustomer.owner,'upgrade','SHAADI2000',undefined,'apply_discount');
     assert.equal(publicUpgrade.status,200);
     const publicQuote = (await publicUpgrade.json()).upgrade;
-    assert.equal(publicQuote.amount-publicQuote.discountAmount,200000);
-    assert.equal(mockTransactions.get(publicQuote.transactionId).details.totals.grand_total,'200000');
+    assert.equal(publicQuote.amount-publicQuote.discountAmount,240000);
+    assert.equal(mockTransactions.get(publicQuote.transactionId).details.totals.grand_total,'240000');
     const canceledPublic = await request(paidBasicCustomer.id,paidBasicCustomer.owner,'upgrade',undefined,publicQuote.transactionId);
     assert.equal(canceledPublic.status,200);
     assert.equal((await weddingRow(paidBasicCustomer.id)).package_type,'basic');
+    const [closedUpgrade] = await ledger.list(paidBasicCustomer.id);
+    const canceledTxn = mockTransactions.get(publicQuote.transactionId);
+    const staleQuote = {...canceledTxn,status:'draft',details:{totals:{...canceledTxn.details.totals,total:'220000',grand_total:'220000'}}};
+    // Recreate a receipt incorrectly moved into review by the old ledger.
+    await db.query('select shaadi_paddle_live.record_transaction($1,$2,$3,$4,null,now(),null,null,$5)',
+      [closedUpgrade.request_id,canceledTxn.id,'review',220000,'discount_mismatch']);
+    assert.equal((await ledger.list(paidBasicCustomer.id))[0].review_reason,'closed_payment_completed');
+    const cancellationMigration = await sql('fix_paddle_unpaid_cancellation_review.sql');
+    await db.query(cancellationMigration); await db.query(cancellationMigration);
+    const refreshed = await request(paidBasicCustomer.id,paidBasicCustomer.owner);
+    assert.equal((await refreshed.json()).upgrade.state,'available');
+    assert.equal((await ledger.list(paidBasicCustomer.id))[0].paid_amount,null);
+    assert.equal((await deliver(makeEvent('transaction.created',staleQuote))).status,200);
+    assert.equal((await ledger.list(paidBasicCustomer.id))[0].state,'canceled');
     config.publicEnabled = false;
 
     const abandoned = await createWedding('rsvp');
@@ -645,6 +665,14 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     assert.equal((await ledger.list(upiWedding.id))[0].paid_amount,6000);
     await assert.rejects(ledger.reserve(await weddingRow(soldOut.id),'purchase',proPrice,500000,false,randomUUID(),upiId,6000,1),
       error=>error.code==='P0003');
+
+    assert.equal((await deliver(complete({...canceledTxn}))).status,200);
+    const [latePayment] = await ledger.list(paidBasicCustomer.id);
+    assert.equal(latePayment.review_reason,'closed_payment_completed');
+    assert.equal(latePayment.paid_amount,240000);
+    config.publicEnabled = true;
+    assert.equal((await (await request(paidBasicCustomer.id,paidBasicCustomer.owner)).json()).upgrade.state,'review');
+    assert.equal((await weddingRow(paidBasicCustomer.id)).package_type,'basic');
 
     assert.deepEqual(await weddingRow(manual.id),manualSnapshot);
 
