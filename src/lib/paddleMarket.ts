@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 const locales = { INR: 'en-IN', USD: 'en-US', GBP: 'en-GB', EUR: 'en-IE' };
 export type PaddleCurrency = keyof typeof locales;
-export type MarketQuote = { currency: PaddleCurrency; amounts: Record<'basic' | 'rsvp' | 'upgrade', number>; country?: string | null };
+export type MarketQuote = { currency: PaddleCurrency; amounts: Record<'basic' | 'rsvp' | 'upgrade', number> };
 
 export function formatRegionalPrice(amount: number, currency: PaddleCurrency, showDecimals = false) {
   return new Intl.NumberFormat(locales[currency], { style: 'currency', currency,

@@ -67,7 +67,7 @@ export default function PaddleLivePayment({
           aria-expanded={showComparison} aria-controls={showComparison ? comparisonId : undefined} disabled={busy}
           onClick={handleComparisonToggle}>{showComparison ? 'Close comparison' : 'Compare & change plan'}</button>}
       </div>
-      {revisedQuote && <p role="status">New quote for your billing country: {formatPaddleAmount(revisedQuote.amounts[planKey], revisedQuote.currency)} {revisedQuote.currency} before discounts. Close the unpaid checkout to continue at the new price.</p>}
+      {revisedQuote && <p role="status">Price for your current location: {formatPaddleAmount(revisedQuote.amounts[planKey], revisedQuote.currency)} {revisedQuote.currency} before discounts. Close the unpaid checkout to continue at this price.</p>}
       {showComparison ? (
         <section className="paddle-plan-comparison" id={comparisonId} aria-label="Compare wedding plans">
           <div className="paddle-plan-comparison-heading">

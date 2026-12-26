@@ -81,11 +81,7 @@ export function getCheckoutState(transactionId: string, token: string, signal?: 
 
 type DashboardResult = { scope: string; data: PaddleDashboardState | null; error: string; errorCode?: string; errorPurpose?: PaddlePurpose };
 export function useLivePaddlePayment(weddingId?: string, token?: string) {
-  const [billingCountry, setBillingCountry] = useState(() => {
-    const selected = new URLSearchParams(window.location.search).get('billingCountry');
-    return selected && /^[A-Z]{2}$/.test(selected) ? selected : '';
-  });
-  const scope = paddleLiveEnabled && weddingId && token ? weddingId + ':' + token + ':' + billingCountry : '';
+  const scope = paddleLiveEnabled && weddingId && token ? weddingId + ':' + token : '';
   const [result, setResult] = useState<DashboardResult | null>(null);
   const [activeMessage, setActiveMessage] = useState('');
   const busy = Boolean(activeMessage);
@@ -99,7 +95,7 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
     if (!scope || !weddingId || !token || requestLock.current) return;
     const controller = new AbortController();
     const version = ++revision.current;
-    const query = new URLSearchParams(billingCountry ? { weddingId, billingCountry } : { weddingId });
+    const query = new URLSearchParams({ weddingId });
     void requestPayment<PaddleDashboardState>(query, token, undefined, controller.signal)
       .then(data => {
         if (!controller.signal.aborted && version === revision.current) setResult({ scope, data, error: '' });
@@ -113,7 +109,7 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
         }
       });
     return () => controller.abort();
-  }, [scope, weddingId, token, refreshing, billingCountry]);
+  }, [scope, weddingId, token, refreshing]);
 
   const pending = current?.data?.purchase?.state === 'pending' || current?.data?.upgrade?.state === 'pending';
   useEffect(() => {
@@ -131,7 +127,7 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
         : action.restartTransactionId ? 'Closing the unpaid checkout…' : 'Preparing secure checkout…');
     const version = ++revision.current;
     try {
-      const query = new URLSearchParams(billingCountry ? { weddingId, billingCountry } : { weddingId });
+      const query = new URLSearchParams({ weddingId });
       const data = await requestPayment<PaddleDashboardState>(query, token, action);
       if (version !== revision.current) return;
       setResult({ scope, data, error: '' });
@@ -157,24 +153,15 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
   const clearError = () => setResult(previous => previous?.scope === scope ? { ...previous, error: '', errorCode: undefined, errorPurpose: undefined } : previous);
 
   return { data: scope ? current?.data ?? null : null, checking: Boolean(scope && !current), error: scope ? current?.error ?? '' : '',
-    errorCode: current?.errorCode, errorPurpose: current?.errorPurpose, clearError, busy, activeMessage, openCheckout, applyDiscount, changePlan, refresh,
-    setBillingCountry };
+    errorCode: current?.errorCode, errorPurpose: current?.errorPurpose, clearError, busy, activeMessage, openCheckout, applyDiscount, changePlan, refresh };
 }
 
-type LiveCheckoutEvent = {
-  name: string;
-  data?: {
-    transaction_id?: string;
-    custom_data?: { billing_country?: string } | null;
-    customer?: { address?: { id?: string; country_code?: string } | null };
-  };
-};
 type LivePaddle = {
   Checkout: { close: () => void };
   Initialize: (options: {
     token: string;
     checkout: { settings: { showAddDiscounts: boolean; allowDiscountRemoval: boolean } };
-    eventCallback: (event: LiveCheckoutEvent) => void;
+    eventCallback: (event: { name: string }) => void;
   }) => void;
 };
 let paddleLoader: Promise<void> | undefined;
@@ -184,11 +171,8 @@ export function closeLiveCheckout() {
   (window as Window & { Paddle?: LivePaddle }).Paddle?.Checkout.close();
 }
 
-export function onLiveCheckoutEvent(listener: (name: string, data: LiveCheckoutEvent['data']) => void) {
-  const handler = (event: Event) => {
-    const { name, data } = (event as CustomEvent<LiveCheckoutEvent>).detail;
-    listener(name, data);
-  };
+export function onLiveCheckoutEvent(listener: (name: string) => void) {
+  const handler = (event: Event) => listener((event as CustomEvent<string>).detail);
   paddleEvents.addEventListener('checkout', handler);
   return () => paddleEvents.removeEventListener('checkout', handler);
 }
@@ -213,8 +197,8 @@ export function loadLiveCheckout(token: string) {
         paddle.Initialize({
           token,
           checkout: { settings: { showAddDiscounts: false, allowDiscountRemoval: false } },
-          eventCallback: event => {
-            paddleEvents.dispatchEvent(new CustomEvent('checkout', { detail: event }));
+          eventCallback: ({ name }) => {
+            paddleEvents.dispatchEvent(new CustomEvent('checkout', { detail: name }));
           },
         });
         resolve();

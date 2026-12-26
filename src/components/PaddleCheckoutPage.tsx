@@ -4,7 +4,7 @@ import PaymentProgress from './PaymentProgress';
 import { useAuth } from '../context/authContextState';
 import { closeLiveCheckout, getCheckoutState, loadLiveCheckout, onLiveCheckoutEvent, paddleLiveEnabled, type PaddleCheckoutState } from '../lib/paddleLive';
 
-type CheckoutPhase = 'loading' | 'opening' | 'open' | 'pending' | 'delayed' | 'verified' | 'review' | 'closed' | 'billing_changed' | 'unavailable' | 'error';
+type CheckoutPhase = 'loading' | 'opening' | 'open' | 'pending' | 'delayed' | 'verified' | 'review' | 'closed' | 'unavailable' | 'error';
 const copy: Record<CheckoutPhase, string> = {
   loading: 'Checking your payment link…',
   opening: 'Opening secure checkout…',
@@ -14,7 +14,6 @@ const copy: Record<CheckoutPhase, string> = {
   verified: 'Payment verified. Your wedding dashboard is ready.',
   review: 'Your payment requires review. Contact Shaadi Nyota before paying again.',
   closed: 'Checkout closed. You can reopen it whenever you are ready.',
-  billing_changed: 'Your billing country changed. Return to Plan & billing to review your new quote and close this unpaid checkout before continuing.',
   unavailable: 'This payment link is no longer available. Return to your wedding dashboard.',
   error: 'Could not check your payment. Refresh its status before trying again.',
 };
@@ -23,26 +22,13 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
   const [phase, setPhase] = useState<CheckoutPhase>('loading');
   const [checkout, setCheckout] = useState<PaddleCheckoutState | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
-  const [revisedCountry, setRevisedCountry] = useState('');
   const opened = useRef(false);
   const checking = useRef(false);
   const awaitingConfirmation = useRef(false);
-  const billingChanged = useRef(false);
   const refresh = () => setRefreshVersion(version => version + 1);
 
   useEffect(() => {
-    const stop = onLiveCheckoutEvent((event, data) => {
-      const quotedCountry = data?.custom_data?.billing_country;
-      const address = data?.customer?.address;
-      if (event === 'checkout.updated' && data?.transaction_id === transactionId
-        && quotedCountry && address?.id && address.country_code && address.country_code !== quotedCountry
-        && !billingChanged.current && !awaitingConfirmation.current) {
-        billingChanged.current = true;
-        setRevisedCountry(address.country_code);
-        setPhase('billing_changed');
-        closeLiveCheckout();
-      }
-      if (billingChanged.current && event !== 'checkout.completed') return;
+    const stop = onLiveCheckoutEvent(event => {
       if (event === 'checkout.loaded' && !awaitingConfirmation.current) setPhase('open');
       if (event === 'checkout.completed' && !awaitingConfirmation.current) {
         awaitingConfirmation.current = true;
@@ -54,7 +40,7 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
       if (event === 'checkout.error' && !awaitingConfirmation.current) setPhase('error');
     });
     return stop;
-  }, [transactionId]);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -108,11 +94,6 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
   }, [phase, checkout?.dashboardPath]);
 
   const progress = phase === 'loading' || phase === 'opening' || phase === 'pending';
-  const dashboard = new URL(checkout?.dashboardPath ?? '/dashboard', window.location.origin);
-  if (phase === 'billing_changed' && revisedCountry) {
-    dashboard.searchParams.set('billingCountry', revisedCountry);
-    dashboard.hash = 'workspace-billing';
-  }
 
   return (
     <>
@@ -130,7 +111,7 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
           refresh();
         }}>Refresh payment status</button>
       )}
-      <p className="auth-switch"><a href={dashboard.pathname + dashboard.search + dashboard.hash}>Back to wedding dashboard</a></p>
+      <p className="auth-switch"><a href={checkout?.dashboardPath ?? '/dashboard'}>Back to wedding dashboard</a></p>
     </>
   );
 }

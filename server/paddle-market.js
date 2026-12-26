@@ -27,8 +27,8 @@ export function indiaPaddlePrices(env) {
   return { basic: env.PADDLE_LIVE_BASIC_PRICE_ID, rsvp: env.PADDLE_LIVE_PRO_PRICE_ID, upgrade: env.PADDLE_LIVE_UPGRADE_PRICE_ID };
 }
 
-export function marketForRequest(request, internationalPrices, billingCountry) {
-  const country = billingCountry || request.headers.get('x-vercel-ip-country');
+export function marketForRequest(request, internationalPrices) {
+  const country = request.headers.get('x-vercel-ip-country');
   const currency = internationalPrices ? currencyForCountry(country) : 'INR';
   return { currency, amounts: marketPrices[currency] };
 }

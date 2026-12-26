@@ -7,7 +7,7 @@ import {
   makeLiveCheckoutHandler, makeLiveWebhook, readLiveCheckoutConfig, readLiveWebhookConfig,
   createLiveLedger, hasValidPaddleSignature, validCatalogPrice, completedPaymentMatches,
 } from '../server/paddle-live.js';
-import { currencyForCountry } from '../server/paddle-market.js';
+import { currencyForCountry, marketForRequest } from '../server/paddle-market.js';
 import marketPrices from '../src/data/paddleMarketPrices.json' with { type: 'json' };
 
 const port = Number(process.env.PADDLE_LIVE_TEST_PG_PORT);
@@ -42,6 +42,9 @@ test('international checkout selects India, the UK, the eurozone or USD fallback
   const markets = { IN:'INR', GB:'GBP', US:'USD', DE:'EUR', IE:'EUR', CH:'USD', AE:'USD', JP:'USD' };
   for (const [country,currency] of Object.entries(markets)) assert.equal(currencyForCountry(country),currency);
   assert.equal(currencyForCountry(null),'USD');
+  const oldLink = 'https://test.invalid/api/paddle-market?billingCountry=IN';
+  assert.equal(marketForRequest(new Request(oldLink), true).currency, 'USD');
+  assert.equal(marketForRequest(new Request(oldLink, { headers: { 'x-vercel-ip-country': 'GB' } }), true).currency, 'GBP');
   assert.equal(readLiveCheckoutConfig({...env,PADDLE_LIVE_INTERNATIONAL_ENABLED:'true'}).internationalPrices,null);
 });
 
@@ -706,21 +709,27 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     assert.equal(domesticQuote.amount,100000);
     assert.equal((await ledger.list(domesticAfterMigration.id))[0].catalog_amount,100000);
     const reprice = await createWedding('basic','draft','unpaid',false);
-    const chooseUk = await request(reprice.id,reprice.owner,undefined,undefined,undefined,undefined,'AE',undefined,'GB');
+    const chooseUk = await request(reprice.id,reprice.owner,undefined,undefined,undefined,undefined,'GB',undefined,'IN');
     const ukQuote = await chooseUk.json();
     assert.equal(ukQuote.quote.currency,'GBP');
     assert.equal(ukQuote.purchase.amount,1900);
-    const chooseFrance = await request(reprice.id,reprice.owner,undefined,undefined,undefined,undefined,'AE',undefined,'FR');
+    const chooseFrance = await request(reprice.id,reprice.owner,undefined,undefined,undefined,undefined,'FR');
     const franceQuote = await chooseFrance.json();
     assert.equal(franceQuote.quote.currency,'EUR');
     assert.equal(franceQuote.purchase.amount,1900);
-    assert.equal((await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'AE','GBP','FR',1900)).status,409);
-    assert.equal((await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'AE','EUR','FR',1000)).status,409);
+    assert.equal((await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'FR','GBP',undefined,1900)).status,409);
+    assert.equal((await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'FR','EUR',undefined,1000)).status,409);
     assert.equal((await ledger.list(reprice.id)).length,0);
-    const acceptFrance = await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'AE','EUR','FR',1900);
+    const acceptFrance = await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'FR','EUR',undefined,1900);
     assert.equal(acceptFrance.status,200);
     const acceptedQuote = await acceptFrance.json();
-    assert.equal(mockTransactions.get(acceptedQuote.purchase.transactionId).custom_data.billing_country,'FR');
+    assert.equal(mockTransactions.get(acceptedQuote.purchase.transactionId).currency_code,'EUR');
+    const moved = await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'GB','EUR');
+    assert.equal(moved.status,409);
+    assert.equal((await moved.json()).code,'quote_changed');
+    const closed = await request(reprice.id,reprice.owner,'purchase',undefined,acceptedQuote.purchase.transactionId,undefined,'GB','EUR');
+    assert.equal(closed.status,200);
+    assert.equal((await closed.json()).purchase.currency,'GBP');
     for (const [country,currency] of [['US','USD'],['GB','GBP'],['FR','EUR'],['AE','USD']]) {
       const proBuyer = await createWedding('rsvp','draft','unpaid',false);
       const proResponse = await request(proBuyer.id,proBuyer.owner,'purchase','SHAADI2000',undefined,'apply_discount',country,currency);
