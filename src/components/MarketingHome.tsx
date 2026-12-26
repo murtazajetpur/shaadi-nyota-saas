@@ -173,7 +173,7 @@ const faqs = [
   ['Can I update details later?', 'Yes. You can update event details and content from the dashboard, then save the latest version.'],
   ['Is this suitable for Indian wedding functions?', 'Yes. Shaadi Nyota is designed around Haldi, Mehendi, Sangeet, wedding, reception, and custom celebrations.'],
   ['How does payment work?', 'Your dashboard shows the available payment options. Once payment is verified, your wedding website can go live.'],
-  ['Which currency will I pay in?', 'Your location determines the currency. We use US dollars for other locations or when we can’t detect yours. Paddle shows the final total and any applicable sales tax before you pay.'],
+  ['Which currency will I pay in?', 'Your location determines the currency. We use US dollars for other locations or when we can’t detect yours.'],
 ];
 
 const contactUrl = buildPaymentWhatsAppUrl(
@@ -412,8 +412,7 @@ export default function MarketingHome() {
             <a className="marketing-btn primary" href="/create-wedding?plan=rsvp">Choose Pro</a>
           </article>
         </div>
-        {quote ? <p className="pricing-note">One-time prices in {quote.currency}. Paddle shows the final total and any applicable sales tax before payment.</p>
-          : <MarketPriceStatus {...pricing} />}
+        {!quote && <MarketPriceStatus {...pricing} />}
       </section>
 
       <section className="marketing-section openings-showcase" id="openings">

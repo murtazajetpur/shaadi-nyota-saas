@@ -2,8 +2,6 @@ import { useEffect, useState, type FormEvent } from 'react';
 import './AuthPage.css';
 import { readSetupPlan, rememberSetupPlan, readSetupTheme, rememberSetupTheme, setupQuery, validSetupPlan, validSetupTheme } from '../lib/setupPlan';
 import { useAuth } from '../context/authContextState';
-import { formatRegionalPrice, usePaddleMarket } from '../lib/paddleMarket';
-import MarketPriceStatus from './MarketPriceStatus';
 
 interface AuthPageProps {
   mode: 'login' | 'signup';
@@ -23,8 +21,6 @@ export default function AuthPage({ mode, onSignedIn }: AuthPageProps) {
   const planFromLink = validSetupPlan(searchParams.get('plan'));
   const themeFromLink = validSetupTheme(searchParams.get('theme'));
   const requestedPlan = planFromLink ?? validSetupPlan(readSetupPlan());
-  const pricing = usePaddleMarket(isSignup);
-  const quote = pricing.quote;
   const requestedTheme = themeFromLink ?? readSetupTheme();
   const planQuery = setupQuery(requestedPlan, requestedTheme);
   const createWeddingPath = '/create-wedding' + planQuery;
@@ -84,11 +80,6 @@ export default function AuthPage({ mode, onSignedIn }: AuthPageProps) {
             ? 'Set up access to your Shaadi Nyota couple dashboard.'
             : 'Continue to your couple dashboard.'}
         </p>
-        {isSignup && (quote ? (
-          <p className="auth-copy">{(requestedPlan ? [requestedPlan] : ['basic', 'rsvp'] as const).map(plan =>
-            (plan === 'basic' ? 'Basic ' : 'Pro ') + formatRegionalPrice(quote.amounts[plan], quote.currency)
-          ).join(' · ')}. One-time prices in {quote.currency}. Review applicable sales tax at checkout.</p>
-        ) : <MarketPriceStatus {...pricing} />)}
 
         {!isConfigured && (
           <div className="auth-message warning">

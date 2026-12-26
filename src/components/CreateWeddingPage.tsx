@@ -269,7 +269,7 @@ export default function CreateWeddingPage() {
                 </label>
               ))}
             </div>
-            {quote ? <small>One-time prices in {quote.currency}. Review applicable sales tax at checkout.</small> : <MarketPriceStatus {...pricing} />}
+            {!quote && <MarketPriceStatus {...pricing} />}
           </div>
 
           {error && <div className="create-wedding-message error">{error}</div>}

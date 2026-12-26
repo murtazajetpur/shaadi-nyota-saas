@@ -252,7 +252,7 @@ function PricingMarketingSection() {
           <a href="/create-wedding?plan=rsvp">Choose Pro</a>
         </article>
       </div>
-      {pricing.quote ? <p>One-time prices in {pricing.quote.currency}. Review applicable sales tax at checkout.</p> : <MarketPriceStatus {...pricing} />}
+      {!pricing.quote && <MarketPriceStatus {...pricing} />}
     </section>
   );
 }

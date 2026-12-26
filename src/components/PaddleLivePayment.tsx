@@ -117,7 +117,6 @@ export default function PaddleLivePayment({
           </div>
         </section>
       ) : <>
-        {canOpen && <p>Quoted in {currency}. Review the final total and sales tax in Paddle before paying.</p>}
         {payment.discountAmount && <p>Discount applied: {formatPaddleAmount(payment.discountAmount, currency)} off.</p>}
         {payment.discountAvailable && payment.state === 'available' && (
           <div className="paddle-discount-field">
