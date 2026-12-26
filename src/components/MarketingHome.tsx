@@ -1,4 +1,5 @@
 import { formatRegionalPrice, usePaddleMarket } from '../lib/paddleMarket';
+import MarketPriceStatus from './MarketPriceStatus';
 import { useEffect, useState } from 'react';
 import './MarketingHome.css';
 import { getOptimizedAssetPath } from '../data/assetRegistry';
@@ -172,6 +173,7 @@ const faqs = [
   ['Can I update details later?', 'Yes. You can update event details and content from the dashboard, then save the latest version.'],
   ['Is this suitable for Indian wedding functions?', 'Yes. Shaadi Nyota is designed around Haldi, Mehendi, Sangeet, wedding, reception, and custom celebrations.'],
   ['How does payment work?', 'Your dashboard shows the available payment options. Once payment is verified, your wedding website can go live.'],
+  ['Which currency will I pay in?', 'Your location determines the initial quote. Confirm your billing country in the dashboard and review the final currency and any sales tax in Paddle before paying.'],
 ];
 
 const contactUrl = buildPaymentWhatsAppUrl(
@@ -290,7 +292,8 @@ function toMarketingCouple(story: (typeof storyExamples)[number]) {
 }
 
 export default function MarketingHome() {
-  const { currency, amounts } = usePaddleMarket();
+  const pricing = usePaddleMarket();
+  const quote = pricing.quote;
   const [activeStoryIndex, setActiveStoryIndex] = useState(0);
   const [activeEventIndex, setActiveEventIndex] = useState(0);
   const activeStory = storyExamples[activeStoryIndex];
@@ -382,7 +385,7 @@ export default function MarketingHome() {
           <article className="pricing-card">
             <p>Wedding website</p>
             <h3>Basic</h3>
-            <strong>{formatRegionalPrice(amounts.basic, currency)}</strong>
+            {quote && <strong>{formatRegionalPrice(quote.amounts.basic, quote.currency)}</strong>}
             <ul>
               <li>Cinematic wedding website</li>
               <li>Opening Reveal</li>
@@ -397,7 +400,7 @@ export default function MarketingHome() {
           <article className="pricing-card featured">
             <p>Website + RSVP management</p>
             <h3>Pro</h3>
-            <strong>{formatRegionalPrice(amounts.rsvp, currency)}</strong>
+            {quote && <strong>{formatRegionalPrice(quote.amounts.rsvp, quote.currency)}</strong>}
             <ul>
               <li>Everything in Basic</li>
               <li>Guest list management</li>
@@ -409,9 +412,8 @@ export default function MarketingHome() {
             <a className="marketing-btn primary" href="/create-wedding?plan=rsvp">Choose Pro</a>
           </article>
         </div>
-        <p className="pricing-note">
-          Build and preview first. When ready, complete your payment from your dashboard to activate your wedding website. Prices shown in {currency}.
-        </p>
+        {quote ? <p className="pricing-note">One-time prices in {quote.currency}. Paddle shows the final total and any applicable sales tax before payment.</p>
+          : <MarketPriceStatus {...pricing} />}
       </section>
 
       <section className="marketing-section openings-showcase" id="openings">

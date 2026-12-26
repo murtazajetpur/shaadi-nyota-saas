@@ -335,9 +335,9 @@ test('private payment ledger and signed live payment flow fulfill only the reser
   };
   const handler=makeLiveCheckoutHandler({getConfig:()=>config,getLedger:()=>ledger,getAccess,paddle});
   const webhook=makeLiveWebhook({getConfig:()=>({webhookSecret:secret,apiKey:'live_test'}),getLedger:()=>ledger,paddle});
-  const request=(weddingId,owner,purpose,discountCode,restartTransactionId,action,country='IN',expectedCurrency) => handler(new Request('https://test.invalid/api/paddle-live?weddingId='+weddingId,{
+  const request=(weddingId,owner,purpose,discountCode,restartTransactionId,action,country='IN',expectedCurrency,billingCountry,expectedAmount) => handler(new Request('https://test.invalid/api/paddle-live?'+new URLSearchParams(billingCountry ? {weddingId,billingCountry} : {weddingId}),{
     method:purpose?'POST':'GET',headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json','x-vercel-ip-country':country},
-    ...(purpose?{body:JSON.stringify({purpose,discountCode,restartTransactionId,action,expectedCurrency})}:{}),
+    ...(purpose?{body:JSON.stringify({purpose,discountCode,restartTransactionId,action,expectedCurrency,expectedAmount})}:{}),
   }));
   const checkout=(transactionId,owner)=>handler(new Request('https://test.invalid/api/paddle-live?transactionId='+transactionId,{headers:{Authorization:'Bearer '+owner}}));
   const deliver=async (event,valid=true)=>{
@@ -687,6 +687,7 @@ test('private payment ledger and signed live payment flow fulfill only the reser
 
     const internationalMigration = await sql('add_paddle_international_currency.sql');
     await db.query(internationalMigration); await db.query(internationalMigration);
+    assert.equal((await ledger.list(basic.id)).find(row => row.purpose === 'purchase').catalog_amount, 100000);
     const internationalEnv = {...env, PADDLE_LIVE_PUBLIC_ENABLED:'true',PADDLE_LIVE_INTERNATIONAL_ENABLED:'true',
       PADDLE_LIVE_PROMO_CODE:'SHAADI2000',PADDLE_LIVE_PROMO_DISCOUNT_ID:id('dsc_')};
     for (const currency of ['USD','GBP','EUR']) {
@@ -700,7 +701,26 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     const domesticAfterMigration = await createWedding('basic','draft','unpaid',false);
     const domestic = await request(domesticAfterMigration.id,domesticAfterMigration.owner,'purchase');
     assert.equal(domestic.status,200);
-    assert.equal((await domestic.json()).purchase.currency,'INR');
+    const { purchase: domesticQuote } = await domestic.json();
+    assert.equal(domesticQuote.currency,'INR');
+    assert.equal(domesticQuote.amount,100000);
+    assert.equal((await ledger.list(domesticAfterMigration.id))[0].catalog_amount,100000);
+    const reprice = await createWedding('basic','draft','unpaid',false);
+    const chooseUk = await request(reprice.id,reprice.owner,undefined,undefined,undefined,undefined,'AE',undefined,'GB');
+    const ukQuote = await chooseUk.json();
+    assert.equal(ukQuote.quote.currency,'GBP');
+    assert.equal(ukQuote.purchase.amount,1900);
+    const chooseFrance = await request(reprice.id,reprice.owner,undefined,undefined,undefined,undefined,'AE',undefined,'FR');
+    const franceQuote = await chooseFrance.json();
+    assert.equal(franceQuote.quote.currency,'EUR');
+    assert.equal(franceQuote.purchase.amount,1900);
+    assert.equal((await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'AE','GBP','FR',1900)).status,409);
+    assert.equal((await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'AE','EUR','FR',1000)).status,409);
+    assert.equal((await ledger.list(reprice.id)).length,0);
+    const acceptFrance = await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'AE','EUR','FR',1900);
+    assert.equal(acceptFrance.status,200);
+    const acceptedQuote = await acceptFrance.json();
+    assert.equal(mockTransactions.get(acceptedQuote.purchase.transactionId).custom_data.billing_country,'FR');
     for (const [country,currency] of [['US','USD'],['GB','GBP'],['FR','EUR'],['AE','USD']]) {
       const proBuyer = await createWedding('rsvp','draft','unpaid',false);
       const proResponse = await request(proBuyer.id,proBuyer.owner,'purchase','SHAADI2000',undefined,'apply_discount',country,currency);

@@ -36,6 +36,7 @@ import { createAuthenticatedDataClient } from '../lib/supabaseClient';
 import { updateWeddingPaymentStatus, validateWeddingSlug } from '../lib/weddingOnboarding';
 import { useLivePaddlePayment, type WeddingControls } from '../lib/paddleLive';
 import PaddleLivePayment from './PaddleLivePayment';
+import BillingCountry from './BillingCountry';
 import PaymentProgress from './PaymentProgress';
 import {
     createSupabaseEvent,
@@ -4384,6 +4385,9 @@ export default function Dashboard({
                         </section>
                         <details id="workspace-billing" className="workspace-fold" open={websiteActivationState === 'unpaid' || undefined}>
                             <summary>Plan & billing <span>{getPackageDisplayLabel(weddingData.wedding.packageType)} · {paymentStatusLabels[weddingData.wedding.paymentStatus]}</span></summary>
+                            {((paddle.data?.purchase?.state === 'available' && paddle.data.quote?.country) || paddle.errorCode === 'billing_country_required') && (
+                                <BillingCountry country={paddle.data?.quote?.country} disabled={paddle.busy} onChange={paddle.setBillingCountry} />
+                            )}
                             {paddle.activeMessage && <PaymentProgress className="dashboard-note">{paddle.activeMessage}</PaymentProgress>}
                             {paddle.checking ? <PaymentProgress className="dashboard-note">Checking payment options…</PaymentProgress> : (
                                 <>
@@ -4401,10 +4405,11 @@ export default function Dashboard({
                                                 <p className="dashboard-note">Want to change to Basic? <a href={buildDowngradeWhatsAppUrl(paymentWhatsAppContext)} target="_blank" rel="noreferrer">Contact support</a> to review your plan.</p>
                                             )}
                                             {[paddle.data?.purchase, paddle.data?.upgrade].filter((payment) => Boolean(payment)).map((payment) => payment && (
-                                                <PaddleLivePayment key={payment.purpose + ':' + payment.amount} payment={payment} busy={paddle.busy}
+                                                <PaddleLivePayment key={payment.purpose + ':' + payment.currency + ':' + payment.amount} payment={payment} busy={paddle.busy}
                                                     error={paddle.errorPurpose && paddle.errorPurpose !== payment.purpose ? '' : paddle.error}
                                                     errorCode={paddle.errorPurpose === payment.purpose ? paddle.errorCode : undefined}
                                                     restrictedTest={paddle.data?.restrictedTest}
+                                                    quote={paddle.data?.quote}
                                                     changePlan={payment.purpose === 'purchase' && paddle.data?.canChangePlan ? paddle.changePlan : undefined}
                                                     planChangeError={paddle.errorPurpose ? '' : paddle.error}
                                                     clearError={paddle.clearError} hasUnsavedChanges={hasUnsavedChanges || isSavingDashboard}
@@ -6220,7 +6225,6 @@ function ManualPaymentCard({
             </div>
             <div className="manual-payment-plan">
                 <span>{getPackageDisplayLabel(packageType)}</span>
-                <strong>{plan.priceLabel}</strong>
             </div>
             <p>{paymentStatusDescriptions[paymentStatus]}</p>
             <ul>

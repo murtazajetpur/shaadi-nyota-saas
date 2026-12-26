@@ -6,7 +6,10 @@ export default {
     const env = process.env;
     const internationalPrices = env.VERCEL_ENV === 'production' && env.PADDLE_LIVE_ENABLED === 'true'
       && env.PADDLE_LIVE_PUBLIC_ENABLED === 'true' && internationalPaddlePrices(env, indiaPaddlePrices(env));
-    return Response.json(marketForRequest(request, internationalPrices),
-      { headers: { 'Cache-Control': 'private, no-store' } });
+    const headers = { 'Cache-Control': 'private, no-store', 'Vercel-CDN-Cache-Control': 'no-store', Vary: 'X-Vercel-IP-Country' };
+    if (!internationalPrices || !/^[A-Z]{2}$/.test(request.headers.get('x-vercel-ip-country') ?? '')) {
+      return Response.json({ error: 'Pricing is currently unavailable.' }, { status: 503, headers });
+    }
+    return Response.json(marketForRequest(request, internationalPrices), { headers });
   },
 };

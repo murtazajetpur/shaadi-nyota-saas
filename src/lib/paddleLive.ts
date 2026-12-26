@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PackageType, PaymentStatus, WeddingStatus } from '../data/sampleWeddingData';
-import { formatRegionalPrice, type PaddleCurrency } from './paddleMarket';
+import { formatRegionalPrice, type MarketQuote, type PaddleCurrency } from './paddleMarket';
 
 export type PaddlePurpose = 'purchase' | 'upgrade';
 export type PaddlePayment = {
@@ -35,6 +35,7 @@ export type PaddleDashboardState = {
   checkoutPath?: string;
   canChangePlan?: boolean;
   restrictedTest?: boolean;
+  quote: MarketQuote;
 };
 export type PaddleCheckoutState = {
   payment: PaddlePayment;
@@ -48,7 +49,7 @@ export const paddleLiveEnabled = import.meta.env.VITE_PADDLE_LIVE_ENABLED === 't
 export const formatPaddleAmount = (amount: number, currency: PaddleCurrency = 'INR') =>
   formatRegionalPrice(amount, currency, true);
 
-type PaymentAction = { action?: 'apply_discount'; purpose: PaddlePurpose; discountCode?: string; restartTransactionId?: string; expectedCurrency?: PaddleCurrency } | { action: 'change_plan'; packageType: 'basic' | 'rsvp' };
+type PaymentAction = { action?: 'apply_discount'; purpose: PaddlePurpose; discountCode?: string; restartTransactionId?: string; expectedCurrency?: PaddleCurrency; expectedAmount?: number } | { action: 'change_plan'; packageType: 'basic' | 'rsvp' };
 
 class PaymentRequestError extends Error {
   readonly code?: string;
@@ -80,7 +81,11 @@ export function getCheckoutState(transactionId: string, token: string, signal?: 
 
 type DashboardResult = { scope: string; data: PaddleDashboardState | null; error: string; errorCode?: string; errorPurpose?: PaddlePurpose };
 export function useLivePaddlePayment(weddingId?: string, token?: string) {
-  const scope = paddleLiveEnabled && weddingId && token ? weddingId + ':' + token : '';
+  const [billingCountry, setBillingCountry] = useState(() => {
+    const selected = new URLSearchParams(window.location.search).get('billingCountry');
+    return selected && /^[A-Z]{2}$/.test(selected) ? selected : '';
+  });
+  const scope = paddleLiveEnabled && weddingId && token ? weddingId + ':' + token + ':' + billingCountry : '';
   const [result, setResult] = useState<DashboardResult | null>(null);
   const [activeMessage, setActiveMessage] = useState('');
   const busy = Boolean(activeMessage);
@@ -94,7 +99,8 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
     if (!scope || !weddingId || !token || requestLock.current) return;
     const controller = new AbortController();
     const version = ++revision.current;
-    void requestPayment<PaddleDashboardState>(new URLSearchParams({ weddingId }), token, undefined, controller.signal)
+    const query = new URLSearchParams(billingCountry ? { weddingId, billingCountry } : { weddingId });
+    void requestPayment<PaddleDashboardState>(query, token, undefined, controller.signal)
       .then(data => {
         if (!controller.signal.aborted && version === revision.current) setResult({ scope, data, error: '' });
       })
@@ -102,11 +108,12 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
         if (!controller.signal.aborted && version === revision.current) {
           setResult(previous => ({
             scope, data: previous?.scope === scope ? previous.data : null, error: error instanceof Error ? error.message : 'Payment status unavailable.',
+            errorCode: error instanceof PaymentRequestError ? error.code : undefined,
           }));
         }
       });
     return () => controller.abort();
-  }, [scope, weddingId, token, refreshing]);
+  }, [scope, weddingId, token, refreshing, billingCountry]);
 
   const pending = current?.data?.purchase?.state === 'pending' || current?.data?.upgrade?.state === 'pending';
   useEffect(() => {
@@ -124,7 +131,8 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
         : action.restartTransactionId ? 'Closing the unpaid checkout…' : 'Preparing secure checkout…');
     const version = ++revision.current;
     try {
-      const data = await requestPayment<PaddleDashboardState>(new URLSearchParams({ weddingId }), token, action);
+      const query = new URLSearchParams(billingCountry ? { weddingId, billingCountry } : { weddingId });
+      const data = await requestPayment<PaddleDashboardState>(query, token, action);
       if (version !== revision.current) return;
       setResult({ scope, data, error: '' });
       if (data?.checkoutPath && /^\/checkout\?_ptxn=txn_[a-z0-9]{26}$/.test(data.checkoutPath)) {
@@ -141,23 +149,32 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
     }
   }
 
-  const openCheckout = (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string, expectedCurrency?: PaddleCurrency) =>
-    submitAction({ purpose, discountCode, restartTransactionId, expectedCurrency });
-  const applyDiscount = (purpose: PaddlePurpose, discountCode: string, expectedCurrency?: PaddleCurrency) =>
-    submitAction({ action: 'apply_discount', purpose, discountCode, expectedCurrency });
+  const openCheckout = (purpose: PaddlePurpose, discountCode?: string, restartTransactionId?: string, expectedCurrency?: PaddleCurrency, expectedAmount?: number) =>
+    submitAction({ purpose, discountCode, restartTransactionId, expectedCurrency, expectedAmount });
+  const applyDiscount = (purpose: PaddlePurpose, discountCode: string, expectedCurrency?: PaddleCurrency, expectedAmount?: number) =>
+    submitAction({ action: 'apply_discount', purpose, discountCode, expectedCurrency, expectedAmount });
   const changePlan = (packageType: 'basic' | 'rsvp') => submitAction({ action: 'change_plan', packageType });
   const clearError = () => setResult(previous => previous?.scope === scope ? { ...previous, error: '', errorCode: undefined, errorPurpose: undefined } : previous);
 
   return { data: scope ? current?.data ?? null : null, checking: Boolean(scope && !current), error: scope ? current?.error ?? '' : '',
-    errorCode: current?.errorCode, errorPurpose: current?.errorPurpose, clearError, busy, activeMessage, openCheckout, applyDiscount, changePlan, refresh };
+    errorCode: current?.errorCode, errorPurpose: current?.errorPurpose, clearError, busy, activeMessage, openCheckout, applyDiscount, changePlan, refresh,
+    setBillingCountry };
 }
 
+type LiveCheckoutEvent = {
+  name: string;
+  data?: {
+    transaction_id?: string;
+    custom_data?: { billing_country?: string } | null;
+    customer?: { address?: { id?: string; country_code?: string } | null };
+  };
+};
 type LivePaddle = {
   Checkout: { close: () => void };
   Initialize: (options: {
     token: string;
     checkout: { settings: { showAddDiscounts: boolean; allowDiscountRemoval: boolean } };
-    eventCallback: (event: { name: string }) => void;
+    eventCallback: (event: LiveCheckoutEvent) => void;
   }) => void;
 };
 let paddleLoader: Promise<void> | undefined;
@@ -167,8 +184,11 @@ export function closeLiveCheckout() {
   (window as Window & { Paddle?: LivePaddle }).Paddle?.Checkout.close();
 }
 
-export function onLiveCheckoutEvent(listener: (name: string) => void) {
-  const handler = (event: Event) => listener((event as CustomEvent<string>).detail);
+export function onLiveCheckoutEvent(listener: (name: string, data: LiveCheckoutEvent['data']) => void) {
+  const handler = (event: Event) => {
+    const { name, data } = (event as CustomEvent<LiveCheckoutEvent>).detail;
+    listener(name, data);
+  };
   paddleEvents.addEventListener('checkout', handler);
   return () => paddleEvents.removeEventListener('checkout', handler);
 }
@@ -193,8 +213,8 @@ export function loadLiveCheckout(token: string) {
         paddle.Initialize({
           token,
           checkout: { settings: { showAddDiscounts: false, allowDiscountRemoval: false } },
-          eventCallback: ({ name }) => {
-            paddleEvents.dispatchEvent(new CustomEvent('checkout', { detail: name }));
+          eventCallback: event => {
+            paddleEvents.dispatchEvent(new CustomEvent('checkout', { detail: event }));
           },
         });
         resolve();

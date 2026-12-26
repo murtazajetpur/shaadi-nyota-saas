@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { formatRegionalPrice, usePaddleMarket } from '../lib/paddleMarket';
+import MarketPriceStatus from './MarketPriceStatus';
 import './MarketingEnvelopePreview.css';
 import Hero from './Hero';
 import { getOptimizedAssetPath } from '../data/assetRegistry';
@@ -229,6 +231,7 @@ function TemplatePreviewModal({ template, onClose }: { template: MarketingTempla
 }
 
 function PricingMarketingSection() {
+  const pricing = usePaddleMarket();
   return (
     <section className="marketing-card-section marketing-pricing-section" id="pricing">
       <div className="marketing-section-heading">
@@ -238,17 +241,18 @@ function PricingMarketingSection() {
       <div className="marketing-plan-list">
         <article>
           <p>Basic</p>
-          <strong>₹1,000</strong>
+          {pricing.quote && <strong>{formatRegionalPrice(pricing.quote.amounts.basic, pricing.quote.currency)}</strong>}
           <small>Opening reveal, story, event details, closing section, and a shareable wedding website link.</small>
           <a href="/create-wedding?plan=basic">Choose Basic</a>
         </article>
         <article className="featured">
           <p>Pro</p>
-          <strong>₹5,000</strong>
+          {pricing.quote && <strong>{formatRegionalPrice(pricing.quote.amounts.rsvp, pricing.quote.currency)}</strong>}
           <small>Everything in Basic, plus guest management, personalized links, RSVP tracking, and manual WhatsApp sharing for invites and reminders.</small>
           <a href="/create-wedding?plan=rsvp">Choose Pro</a>
         </article>
       </div>
+      {pricing.quote ? <p>One-time prices in {pricing.quote.currency}. Review applicable sales tax at checkout.</p> : <MarketPriceStatus {...pricing} />}
     </section>
   );
 }

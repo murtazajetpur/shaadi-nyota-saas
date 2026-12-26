@@ -8,7 +8,6 @@ import {
 export const WHATSAPP_PAYMENT_CONTACT = '919833189788';
 
 export type PackageDetail = {
-  priceLabel: string;
   summary: string;
   features: string[];
   isPurchasable: boolean;
@@ -16,7 +15,6 @@ export type PackageDetail = {
 
 export const packageDetails: Record<PackageType, PackageDetail> = {
   basic: {
-    priceLabel: '₹1,000',
     summary: 'Wedding website with template-based design, editable sections, and a public shareable invite link.',
     features: [
       'Wedding website',
@@ -31,7 +29,6 @@ export const packageDetails: Record<PackageType, PackageDetail> = {
     isPurchasable: true,
   },
   rsvp: {
-    priceLabel: '₹5,000',
     summary: 'Wedding website plus RSVP management, guest lists, personalized links, and response tracking.',
     features: [
       'Everything in Basic',
@@ -44,7 +41,6 @@ export const packageDetails: Record<PackageType, PackageDetail> = {
     isPurchasable: true,
   },
   whatsapp: {
-    priceLabel: '₹5,000',
     summary: 'Wedding website plus RSVP management, guest lists, personalized links, and response tracking.',
     features: [
       'Everything in Basic',

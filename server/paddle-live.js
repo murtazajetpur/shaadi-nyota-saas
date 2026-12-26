@@ -352,7 +352,8 @@ async function createOrResume(ledger, config, paddle, wedding, purpose, previous
       collection_mode: 'automatic',
       currency_code: currency,
       items: [{ price_id: priceId, quantity: 1 }],
-      custom_data: { source, wedding_id: wedding.id, request_id: requestId, purpose },
+      custom_data: { source, wedding_id: wedding.id, request_id: requestId, purpose,
+        ...(purpose === 'purchase' && config.billingCountry ? { billing_country: config.billingCountry } : {}) },
       checkout: { url: checkoutUrl },
       // A non-catalog discount belongs to this one authorized test transaction.
       ...(config.zeroCost ? { discount: { description: 'Shaadi Nyota restricted live checkout test', type: 'percentage', amount: '100', recur: false } } : discount ? { discount_id: discount.id } : {}),
@@ -413,7 +414,16 @@ export function makeLiveCheckoutHandler({
       if (dedicatedPromo) config = { ...config, zeroCost: false, promo: config.promoTest.code ? config.promoTest : null };
       const upiTest = config.upiTest?.weddingId === weddingId && restrictedTest ? config.upiTest : null;
       if (upiTest) config = { ...config, zeroCost: false };
-      const market = marketForRequest(request, config.publicEnabled && !restrictedTest && config.internationalPrices);
+      const requestedCountry = query.get('billingCountry');
+      if (requestedCountry != null && !/^[A-Z]{2}$/.test(requestedCountry)) {
+        return json({ error: 'Choose a valid billing country.' }, 400);
+      }
+      const canLocalize = config.publicEnabled && !restrictedTest && config.internationalPrices;
+      const billingCountry = canLocalize ? requestedCountry || request.headers.get('x-vercel-ip-country') : null;
+      if (!linked && canLocalize && !/^[A-Z]{2}$/.test(billingCountry ?? '')) {
+        return json({ error: 'Choose a billing country to see your price.', code: 'billing_country_required' }, 409);
+      }
+      const market = marketForRequest(request, canLocalize, billingCountry);
       if (market.currency !== 'INR') {
         config = { ...config, ...market, indiaPrices: config.prices, prices: config.internationalPrices[market.currency],
           promo: config.promo && config.promoPercent ? {
@@ -422,7 +432,7 @@ export function makeLiveCheckoutHandler({
       }
       const usdCardTest = market.currency === 'USD' && config.usdCardTest?.weddingId === weddingId
         ? config.usdCardTest : null;
-      config = { ...config, usdCardTest };
+      config = { ...config, usdCardTest, billingCountry };
       const upgradePromo = config.upgradePromo?.testWeddingId === weddingId || (config.publicEnabled && !config.zeroCost)
         ? config.upgradePromo : null;
       let upgradeConfig = { ...config, upgradePromo, zeroCost: upgradePromo ? false : config.zeroCost };
@@ -481,6 +491,10 @@ export function makeLiveCheckoutHandler({
           }
           const previous = kind === 'purchase' ? purchase : upgrade;
           if (!isEligible(access.wedding, kind) && !(body.restartTransactionId && previous?.state === 'completed')) return json({ error: 'This wedding is no longer eligible for checkout.' }, 409);
+          if (kind === 'purchase' && canLocalize && requestedCountry && previous?.state === 'open'
+            && previous.currency_code !== market.currency && !body.restartTransactionId) {
+            return json({ error: 'Close the unpaid checkout before continuing with the new billing currency.', code: 'quote_changed' }, 409);
+          }
           const code = typeof body.discountCode === 'string' ? body.discountCode.trim().toUpperCase() : '';
           if (body.discountCode != null && typeof body.discountCode !== 'string') return json({ error: 'Enter a valid discount code.', code: 'invalid_discount' }, 400);
           const discounts = kind === 'upgrade' ? [upgradeConfig.upgradePromo]
@@ -489,6 +503,12 @@ export function makeLiveCheckoutHandler({
           if (body.expectedCurrency != null && body.expectedCurrency !== (previous && currentStates.includes(previous.state)
             ? (previous.currency_code ?? 'INR') : (paymentConfig.currency ?? 'INR'))) {
             return json({ error: 'The checkout currency changed. Refresh payment status to see the current price.' }, 409);
+          }
+          const existingQuote = previous && currentStates.includes(previous.state) ? previous : null;
+          const expectedAmount = existingQuote?.catalog_amount
+            ?? (paymentConfig.amounts ?? catalogAmounts)[kind === 'upgrade' ? 'upgrade' : access.wedding.package_type];
+          if (body.expectedAmount != null && body.expectedAmount !== expectedAmount) {
+            return json({ error: 'The checkout price changed. Refresh payment status and review the updated price.', code: 'quote_changed' }, 409);
           }
           if (applyingDiscount && (!code || body.restartTransactionId != null)) return json({ error: 'Enter a discount code to apply.', code: 'invalid_discount' }, 400);
           if (code && (paymentConfig.zeroCost || !discount)) {
@@ -562,6 +582,7 @@ export function makeLiveCheckoutHandler({
         purchase: viewPayment(purchase, access.wedding, 'purchase', config, adjustments),
         upgrade: purchase?.state === 'review' && !upgrade ? null : viewPayment(upgrade, access.wedding, 'upgrade', upgradeConfig, adjustments),
         wedding: controls(access.wedding), dashboardPath: dashboardPath(access), checkoutPath, restrictedTest,
+        quote: { ...market, country: billingCountry },
         canChangePlan: isEligible(access.wedding, 'purchase') && !access.wedding.published_at
           && ![purchase, upgrade].some(row => row && currentStates.includes(row.state)),
       });

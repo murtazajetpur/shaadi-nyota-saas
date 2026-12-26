@@ -1,4 +1,5 @@
 import { formatRegionalPrice, usePaddleMarket } from '../lib/paddleMarket';
+import MarketPriceStatus from './MarketPriceStatus';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import './CreateWeddingPage.css';
 import { readSetupPlan, rememberSetupPlan, readSetupTheme, rememberSetupTheme, setupQuery, validSetupPlan, validSetupTheme, type SetupTheme } from '../lib/setupPlan';
@@ -18,7 +19,8 @@ import {
 } from '../lib/weddingOnboarding';
 
 export default function CreateWeddingPage() {
-  const { currency, amounts } = usePaddleMarket();
+  const pricing = usePaddleMarket();
+  const quote = pricing.quote;
   const { user, loading, isConfigured } = useAuth();
   const searchParams = new URLSearchParams(window.location.search);
   const initialPackageType = validSetupPlan(searchParams.get('plan')) ?? validSetupPlan(readSetupPlan()) ?? validSetupPlan(user?.user_metadata?.setup_plan) ?? 'basic';
@@ -262,11 +264,12 @@ export default function CreateWeddingPage() {
                     onChange={() => setPackageType(option.value)}
                   />
                   <strong>{getPackageDisplayLabel(option.value)}</strong>
-                  <small>{formatRegionalPrice(option.value === 'basic' ? amounts.basic : amounts.rsvp, currency)}</small>
+                  {quote && <small>{formatRegionalPrice(option.value === 'basic' ? quote.amounts.basic : quote.amounts.rsvp, quote.currency)}</small>}
                   <small>{option.summary}</small>
                 </label>
               ))}
             </div>
+            {quote ? <small>One-time prices in {quote.currency}. Review applicable sales tax at checkout.</small> : <MarketPriceStatus {...pricing} />}
           </div>
 
           {error && <div className="create-wedding-message error">{error}</div>}

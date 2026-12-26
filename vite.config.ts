@@ -11,9 +11,14 @@ export default defineConfig({
     configureServer(server) {
       server.middlewares.use('/api/paddle-market', (request, response) => {
         const requested = new URL(request.url ?? '/', 'http://localhost').searchParams.get('currency');
-        const currency = requested && Object.hasOwn(marketPrices, requested) ? requested as keyof typeof marketPrices : 'INR';
         response.setHeader('Content-Type', 'application/json');
         response.setHeader('Cache-Control', 'no-store');
+        if (!requested || !Object.hasOwn(marketPrices, requested)) {
+          response.statusCode = 503;
+          response.end(JSON.stringify({ error: 'Select a currency for the local preview.' }));
+          return;
+        }
+        const currency = requested as keyof typeof marketPrices;
         response.end(JSON.stringify({ currency, amounts: marketPrices[currency] }));
       });
     },

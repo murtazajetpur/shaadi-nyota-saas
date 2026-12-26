@@ -21,7 +21,7 @@ import {
     type StoredRsvpResponse,
     type WeddingStatus,
 } from '../data/sampleWeddingData';
-import { packageDetails, paymentStatusLabels } from '../data/paymentConfig';
+import { paymentStatusLabels } from '../data/paymentConfig';
 import { deleteAdminWedding } from '../lib/adminWeddingManagement';
 import { isSupabaseConfigured, supabase } from '../lib/supabaseClient';
 import { readPagedRows } from '../lib/pagedRows';
@@ -767,7 +767,6 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                                     </td>
                                     <td data-label="Plan">
                                         <StatusBadge tone="plan">{getPackageDisplayLabel(wedding.packageType)}</StatusBadge>
-                                        <small className="admin-plan-price">{packageDetails[wedding.packageType].priceLabel}</small>
                                     </td>
                                     <td data-label="Payment"><StatusBadge tone={wedding.paymentStatus}>{paymentStatusLabels[wedding.paymentStatus]}</StatusBadge></td>
                                     <td data-label="Website"><StatusBadge tone={wedding.websiteStatus}>{wedding.websiteStatus === 'published' ? 'Live' : wedding.websiteStatus === 'suspended' ? 'Suspended' : 'Draft'}</StatusBadge><small>Created {formatDate(wedding.createdAt)}</small></td>
@@ -810,7 +809,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                                     onChange={(event) => changePlan(selectedWedding, event.target.value as PackageType)}>
                                     {getAdminPackageOptions(selectedWedding.packageType).map((packageType) => (
                                         <option key={packageType} value={packageType}>
-                                            {packageDisplayLabels[packageType]} · {packageDetails[packageType].priceLabel}
+                                            {packageDisplayLabels[packageType]}
                                         </option>
                                     ))}
                                 </select>
