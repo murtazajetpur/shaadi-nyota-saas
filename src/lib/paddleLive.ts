@@ -153,6 +153,7 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
 }
 
 type LivePaddle = {
+  Checkout: { close: () => void };
   Initialize: (options: {
     token: string;
     checkout: { settings: { showAddDiscounts: boolean; allowDiscountRemoval: boolean } };
@@ -161,6 +162,10 @@ type LivePaddle = {
 };
 let paddleLoader: Promise<void> | undefined;
 const paddleEvents = new EventTarget();
+
+export function closeLiveCheckout() {
+  (window as Window & { Paddle?: LivePaddle }).Paddle?.Checkout.close();
+}
 
 export function onLiveCheckoutEvent(listener: (name: string) => void) {
   const handler = (event: Event) => listener((event as CustomEvent<string>).detail);

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import AuthPage from './AuthPage';
 import PaymentProgress from './PaymentProgress';
 import { useAuth } from '../context/authContextState';
-import { getCheckoutState, loadLiveCheckout, onLiveCheckoutEvent, paddleLiveEnabled, type PaddleCheckoutState } from '../lib/paddleLive';
+import { closeLiveCheckout, getCheckoutState, loadLiveCheckout, onLiveCheckoutEvent, paddleLiveEnabled, type PaddleCheckoutState } from '../lib/paddleLive';
 
 type CheckoutPhase = 'loading' | 'opening' | 'open' | 'pending' | 'delayed' | 'verified' | 'review' | 'closed' | 'unavailable' | 'error';
 const copy: Record<CheckoutPhase, string> = {
@@ -30,10 +30,11 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
   useEffect(() => {
     const stop = onLiveCheckoutEvent(event => {
       if (event === 'checkout.loaded' && !awaitingConfirmation.current) setPhase('open');
-      if (event === 'checkout.completed') {
+      if (event === 'checkout.completed' && !awaitingConfirmation.current) {
         awaitingConfirmation.current = true;
         setPhase('pending');
         refresh();
+        closeLiveCheckout();
       }
       if (event === 'checkout.closed' && !awaitingConfirmation.current) setPhase(previous => previous === 'verified' ? previous : 'closed');
       if (event === 'checkout.error' && !awaitingConfirmation.current) setPhase('error');
@@ -52,11 +53,11 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
         setCheckout(state);
         if (state.payment.state === 'verified') { setPhase('verified'); return; }
         if (state.payment.state === 'review') { setPhase('review'); return; }
-        if (state.payment.state === 'available') { setPhase('unavailable'); return; }
         if (state.payment.state === 'pending' || awaitingConfirmation.current) {
           setPhase(previous => previous === 'delayed' ? previous : 'pending');
           return;
         }
+        if (state.payment.state === 'available') { setPhase('unavailable'); return; }
         if (!opened.current) {
           if (!state.clientToken) throw new Error('Checkout token is missing.');
           opened.current = true;
@@ -64,7 +65,9 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
           try { await loadLiveCheckout(state.clientToken); }
           catch (error) { opened.current = false; throw error; }
         }
-      } catch { if (!controller.signal.aborted) setPhase('error'); }
+      } catch {
+        if (!controller.signal.aborted) setPhase(awaitingConfirmation.current ? 'delayed' : 'error');
+      }
       finally { if (!controller.signal.aborted) checking.current = false; }
     })();
     return () => controller.abort();
@@ -98,6 +101,9 @@ function CheckoutTransaction({ transactionId, token }: { transactionId: string; 
         : phase === 'verified' && checkout?.dashboardPath ? (
           <PaymentProgress className="auth-copy">Payment verified. Returning to your wedding dashboard…</PaymentProgress>
         ) : <p className="auth-copy" role={phase === 'error' || phase === 'review' ? 'alert' : 'status'}>{copy[phase]}</p>}
+      {(phase === 'pending' || (phase === 'verified' && checkout?.dashboardPath)) && (
+        <p className="auth-copy">Keep this page open. We’ll take you back to your wedding dashboard automatically.</p>
+      )}
       {(phase === 'closed' || phase === 'error') && <button className="dashboard-primary-btn secondary" type="button" onClick={() => window.location.reload()}>Reopen checkout</button>}
       {(phase === 'error' || phase === 'pending' || phase === 'delayed') && (
         <button className="dashboard-primary-btn secondary" type="button" onClick={() => {
