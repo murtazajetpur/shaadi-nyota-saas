@@ -3914,9 +3914,16 @@
 }
 
 .whatsapp-message-composer textarea {
-    min-height: 280px;
+    min-height: 184px;
     resize: vertical;
     white-space: pre-wrap;
+}
+
+.workspace-toolbar-actions .workspace-support-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
 }
 
 .whatsapp-message-tools {

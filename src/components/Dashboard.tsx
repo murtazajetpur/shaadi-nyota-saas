@@ -9,6 +9,7 @@ import {
     CalendarCheck,
     Globe2,
     LayoutDashboard,
+    MessageCircle,
     Plus,
     RefreshCw,
     Settings2,
@@ -25,6 +26,7 @@ import './Dashboard.css';
 import TypographyAppearance from './TypographyAppearance';
 import { mergeSectionTypography, normalizeSectionTypography } from '../data/weddingTypography';
 import DashboardGuestInvitationActions from './DashboardGuestInvitationActions';
+import WhatsAppMessageEditor from './WhatsAppMessageEditor';
 import { isDashboardWhatsAppSent, useDashboardWhatsApp } from '../lib/dashboardWhatsApp';
 import { getGuestRsvpProgress } from '../lib/dashboardGuestInvitations';
 import { eventTimeZoneOptions, getEventCalendarUrl, getEventTimeZone } from '../lib/eventCalendar';
@@ -79,6 +81,7 @@ import {
 } from '../data/sampleWeddingData';
 import {
     buildManualPaymentWhatsAppUrl,
+    buildPaymentWhatsAppUrl,
     buildDowngradeWhatsAppUrl,
     buildRsvpUpgradeWhatsAppUrl,
     packageDetails,
@@ -115,7 +118,7 @@ import {
     getDefaultWhatsAppPreviewDescription,
     getDefaultWhatsAppPreviewTitle,
     normalizeWhatsAppInviteMessage,
-    renderWhatsAppInviteMessage,
+    formatWhatsAppSharingMessage,
 } from '../data/whatsappInviteMessages';
 import {
     deleteWeddingMedia,
@@ -127,7 +130,7 @@ import {
 import { getGuestPhoneIdentity, getGuestPhoneInput, validateGuestPhone } from '../lib/guestPhone';
 import GuestPhoneField from './GuestPhoneField';
 
-type DashboardTab = 'overview' | 'opening-reveal' | 'our-story' | 'couple' | 'events' | 'guests' | 'open-invitations' | 'rsvp-settings' | 'rsvp' | 'closing-gallery' | 'link-preview' | 'preview';
+type DashboardTab = 'overview' | 'opening-reveal' | 'our-story' | 'couple' | 'events' | 'guests' | 'open-invitations' | 'rsvp-settings' | 'rsvp' | 'closing-gallery' | 'link-preview' | 'whatsapp-templates' | 'preview';
 const invitationViews = [
     { id: 'individual', title: 'Individual invitations' },
     { id: 'open', title: 'Group invitations' },
@@ -336,6 +339,7 @@ const dashboardTabGroups: Array<{ label: string; shortLabel?: string; icon: type
         { id: 'events', label: 'Events' },
         { id: 'closing-gallery', label: 'Closing Gallery' },
         { id: 'link-preview', label: 'Link preview' },
+        { id: 'whatsapp-templates', label: 'WhatsApp messages' },
     ] },
     { label: 'Guests & Invitations', shortLabel: 'Guests', icon: Users, tabs: [{ id: 'guests', label: 'Guests & Invitations' }] },
     { label: 'RSVPs', icon: CalendarCheck, tabs: [{ id: 'rsvp', label: 'Responses' }, { id: 'rsvp-settings', label: 'Form settings' }] },
@@ -897,6 +901,12 @@ const rebaseWeddingDraftOnAuthoritativeState = (
 
     const rebasedWedding = useDraftSection.has('wedding') ? draftCopy.wedding : sourceCopy.wedding;
     const rebasedRsvp = useDraftSection.has('rsvp') ? draftCopy.rsvp : sourceCopy.rsvp;
+    const rebasedWhatsApp = { ...sourceCopy.whatsapp };
+    for (const field of Object.keys(draftSnapshot.whatsapp) as Array<keyof SampleWeddingData['whatsapp']>) {
+        if (draftSnapshot.whatsapp[field] !== savedSnapshot.whatsapp?.[field]) {
+            rebasedWhatsApp[field] = draftCopy.whatsapp[field];
+        }
+    }
 
     return {
         wedding: {
@@ -912,7 +922,7 @@ const rebaseWeddingDraftOnAuthoritativeState = (
         },
         hero: useDraftSection.has('hero') ? draftCopy.hero : sourceCopy.hero,
         music: useDraftSection.has('music') ? draftCopy.music : sourceCopy.music,
-        whatsapp: useDraftSection.has('whatsapp') ? draftCopy.whatsapp : sourceCopy.whatsapp,
+        whatsapp: rebasedWhatsApp,
         couple: {
             ...(useDraftSection.has('couple') ? draftCopy.couple : sourceCopy.couple),
             typography: mergeSectionTypography(draftCopy.couple.typography, sourceCopy.couple.typography, savedSnapshot.couple.typography),
@@ -1117,7 +1127,8 @@ export default function Dashboard({
         : null;
     const [activeTab, setActiveTab] = useState<DashboardTab>(() => {
         const requested = new URLSearchParams(window.location.search).get('section');
-        return requested === 'rsvp' || requested === 'guests' ? requested : readDashboardActiveTab(dashboardActiveTabStorageKey);
+        return requested === 'rsvp' || requested === 'guests' || requested === 'whatsapp-templates'
+            ? requested : readDashboardActiveTab(dashboardActiveTabStorageKey);
     });
     const [invitationManagementView, setInvitationManagementView] = useState<InvitationManagementView>(() => (
         readDashboardInvitationView(dashboardInvitationViewStorageKey, dashboardActiveTabStorageKey)
@@ -3213,15 +3224,13 @@ export default function Dashboard({
     const getManualWhatsAppMessage = (guest: WeddingGuest, kind: GuestMessageType) => {
         const inviteLink = getGuestInviteUrl(guest);
         const template = kind === 'reminder' ? weddingData.whatsapp.reminderMessage : weddingData.whatsapp.inviteMessage;
-        const fallback = kind === 'reminder' ? defaultWhatsAppReminderMessage : defaultWhatsAppInviteMessage;
-        const message = renderWhatsAppInviteMessage(template.trim() || fallback, {
+        return formatWhatsAppSharingMessage(template, kind, {
             guestName: guest.guestName.trim(),
             coupleName: weddingData.couple.displayName,
             brideName: weddingData.couple.brideName,
             groomName: weddingData.couple.groomName,
             inviteLink,
-        }).trim();
-        return message.includes(inviteLink) ? message : `${message}\n\n${inviteLink}`;
+        });
     };
 
     const getManualWhatsAppUrl = (digits: string, message: string) => {
@@ -4275,6 +4284,9 @@ export default function Dashboard({
     const isOnlySavingGuests = isSavingGuests
         && guestSaveStates.every(({ phase }) => phase === 'saving' || phase === 'saved')
         && getWeddingContentDraftSignature(weddingData) === savedWeddingContentSignatureRef.current;
+    const whatsAppPreviewGuest = activeTab === 'whatsapp-templates'
+        ? weddingData.rsvp.guests.find(guest => guest.inviteCode && guest.guestName.trim())
+        : undefined;
 
     return (
         <main className="dashboard-page">
@@ -4327,6 +4339,13 @@ export default function Dashboard({
                             <button className="dashboard-primary-btn secondary" type="button" onClick={() => navigateToDashboardTab(returnFromPreview.current)}>Back to workspace</button>
                         ) : (
                             <button className="dashboard-primary-btn secondary" type="button" onClick={openDashboardPreview}>Preview website</button>
+                        )}
+                        {!isAdminMode && (
+                            <a className="dashboard-primary-btn secondary workspace-support-link"
+                                href={buildPaymentWhatsAppUrl(`Hi Shaadi Nyota! I need help with my wedding website (${weddingData.couple.displayName || weddingData.wedding.slug}).`)}
+                                target="_blank" rel="noopener noreferrer">
+                                <MessageCircle size={16} aria-hidden="true" /> WhatsApp support
+                            </a>
                         )}
                     </div>
                 </header>
@@ -4436,6 +4455,31 @@ export default function Dashboard({
                                 <TextField label="Page title" value={weddingData.wedding.pageTitle} onChange={(value) => updateWeddingShellField('pageTitle', value)} />
                             </div>
                         </section>
+                    </div>
+                )}
+
+                {activeTab === 'whatsapp-templates' && (
+                    <div className="dashboard-panel">
+                        <div className="dashboard-panel-header">
+                            <h2>WhatsApp messages</h2>
+                            <p>Set the invitation and reminder text that opens when you share a guest’s link on WhatsApp.</p>
+                        </div>
+                        {hasDashboardGuestAccess ? (
+                            <WhatsAppMessageEditor messages={weddingData.whatsapp}
+                                previewValues={{
+                                    guestName: whatsAppPreviewGuest?.guestName.trim() || 'Priya and family',
+                                    coupleName: weddingData.couple.displayName,
+                                    brideName: weddingData.couple.brideName,
+                                    groomName: weddingData.couple.groomName,
+                                    inviteLink: whatsAppPreviewGuest ? getGuestInviteUrl(whatsAppPreviewGuest)
+                                        : `${window.location.origin}/${weddingData.wedding.slug}/invite/example`,
+                                }}
+                                onChange={(field, value) => updateWeddingData(current => ({
+                                    ...current, whatsapp: { ...current.whatsapp, [field]: value },
+                                }))} />
+                        ) : (
+                            <p className="dashboard-note">Message templates are available with the Pro plan’s personalized guest invitations.</p>
+                        )}
                     </div>
                 )}
 

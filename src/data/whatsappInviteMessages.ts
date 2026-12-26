@@ -97,3 +97,13 @@ export const renderWhatsAppInviteMessage = (
     fallbackInviteEmojiSequence[replacementIndex++] ?? ''
   ));
 };
+
+export const formatWhatsAppSharingMessage = (
+  template: string,
+  kind: 'invitation' | 'reminder',
+  values: WhatsAppInviteMessageValues
+) => {
+  const fallback = kind === 'reminder' ? defaultWhatsAppReminderMessage : defaultWhatsAppInviteMessage;
+  const message = renderWhatsAppInviteMessage(template.trim() || fallback, values).trim();
+  return message.includes(values.inviteLink) ? message : `${message}\n\n${values.inviteLink}`;
+};

@@ -1245,6 +1245,7 @@
 @media (max-width: 680px) {
   .marketing-header {
     width: min(100% - 20px, 1180px);
+    gap: 0.35rem;
   }
 
   .marketing-header::after {
@@ -1255,12 +1256,29 @@
     font-size: 1rem;
   }
 
+  .marketing-brand {
+    gap: 0.35rem;
+  }
+
+  .marketing-brand img {
+    width: 32px;
+    height: 32px;
+  }
+
   .marketing-header-actions {
     gap: 0.35rem;
   }
 
   .marketing-login {
-    display: none;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0.45rem 0.4rem;
+    white-space: nowrap;
+  }
+
+  .marketing-header-actions .marketing-btn {
+    white-space: nowrap;
   }
 
   .marketing-btn {
@@ -1422,6 +1440,12 @@
     width: 1px;
     height: auto;
     background: linear-gradient(180deg, transparent, rgba(181, 138, 60, 0.68), transparent);
+  }
+}
+
+@media (max-width: 375px) {
+  .marketing-header .marketing-brand:has(img) span {
+    display: none;
   }
 }
 

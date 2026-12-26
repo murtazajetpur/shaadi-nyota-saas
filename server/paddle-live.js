@@ -77,13 +77,19 @@ export function readLiveCheckoutConfig(env) {
     && promoCode !== 'UPITEST60'
     ? { weddingId: upiWeddingId, code: 'UPITEST60', id: upiDiscountId, total: 6000, limit: 1 }
     : null;
+  const usdTestWeddingId = env.PADDLE_LIVE_USD_TEST_WEDDING_ID?.trim().toLowerCase();
+  const usdTestDiscountId = env.PADDLE_LIVE_USD_TEST_DISCOUNT_ID?.trim();
+  const usdCardTest = uuidPattern.test(usdTestWeddingId ?? '') && discountPattern.test(usdTestDiscountId ?? '')
+    && usdTestDiscountId !== promoId && usdTestDiscountId !== upiDiscountId && promoCode !== 'USDTEST70'
+    ? { weddingId: usdTestWeddingId, code: 'USDTEST70', id: usdTestDiscountId, total: 70, limit: 1 }
+    : null;
   if (!config?.apiKey || env.PADDLE_LIVE_ENABLED !== 'true' || !clientToken?.startsWith('live_')
     || (!publicEnabled && !allowed.length) || allowed.some(id => !uuidPattern.test(id))
     || !Object.values(prices).every(id => pricePattern.test(id ?? '')) || new Set(Object.values(prices)).size !== 3
     || !['true', 'false'].includes(zeroCost)) return null;
   return { ...config, clientToken, prices, internationalPrices: internationalPaddlePrices(env, prices),
     promoPercent: percentagePromo ? promoPercent : null, weddingIds: new Set(allowed), publicEnabled, publicPromo: promo, zeroCost: zeroCost === 'true', promo: zeroCost === 'false' ? promo : null,
-    promoTest: validPromoWeddings.length ? { weddingIds: new Set(validPromoWeddings), ...promo } : null, upiTest, upgradePromo };
+    promoTest: validPromoWeddings.length ? { weddingIds: new Set(validPromoWeddings), ...promo } : null, upiTest, usdCardTest, upgradePromo };
 }
 
 export function connectLiveLedger(config) {
@@ -279,7 +285,8 @@ function viewPayment(row, wedding, purpose, config, adjustments) {
     return { purpose, state: 'available', amount: (config.amounts ?? catalogAmounts)[catalog],
       currency: config.currency ?? 'INR', plan: wedding.package_type, zeroCost: config.zeroCost,
       discountAvailable: !config.zeroCost && (purpose === 'upgrade' ? Boolean(config.upgradePromo)
-        : config.currency && config.currency !== 'INR' ? Boolean(config.promo) && wedding.package_type === 'rsvp' : true) };
+        : config.currency && config.currency !== 'INR'
+          ? Boolean(config.promo || config.usdCardTest) && wedding.package_type === 'rsvp' : true) };
   }
   const history = adjustments.filter(adjustment => adjustment.transaction_id === row.transaction_id);
   const common = {
@@ -413,6 +420,9 @@ export function makeLiveCheckoutHandler({
             ...config.promo, total: market.amounts.rsvp * (100 - config.promoPercent) / 100,
           } : null };
       }
+      const usdCardTest = market.currency === 'USD' && config.usdCardTest?.weddingId === weddingId
+        ? config.usdCardTest : null;
+      config = { ...config, usdCardTest };
       const upgradePromo = config.upgradePromo?.testWeddingId === weddingId || (config.publicEnabled && !config.zeroCost)
         ? config.upgradePromo : null;
       let upgradeConfig = { ...config, upgradePromo, zeroCost: upgradePromo ? false : config.zeroCost };
@@ -474,7 +484,7 @@ export function makeLiveCheckoutHandler({
           const code = typeof body.discountCode === 'string' ? body.discountCode.trim().toUpperCase() : '';
           if (body.discountCode != null && typeof body.discountCode !== 'string') return json({ error: 'Enter a valid discount code.', code: 'invalid_discount' }, 400);
           const discounts = kind === 'upgrade' ? [upgradeConfig.upgradePromo]
-            : access.wedding.package_type === 'rsvp' ? [config.promo, upiTest] : [];
+            : access.wedding.package_type === 'rsvp' ? [config.promo, upiTest, usdCardTest] : [];
           const discount = discounts.find(candidate => candidate?.code === code);
           if (body.expectedCurrency != null && body.expectedCurrency !== (previous && currentStates.includes(previous.state)
             ? (previous.currency_code ?? 'INR') : (paymentConfig.currency ?? 'INR'))) {

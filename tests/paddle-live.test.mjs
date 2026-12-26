@@ -298,6 +298,7 @@ test('private payment ledger and signed live payment flow fulfill only the reser
   const config = {...readLiveCheckoutConfig(env),weddingIds:new Set()};
   const promoId=id('dsc_');
   const upiId=id('dsc_');
+  const usdTestId=id('dsc_');
   const mockTransactions=new Map();
   const catalog=new Map([[basicPrice,price(basicPrice,100000)],[proPrice,price(proPrice,500000)],[upgradePrice,price(upgradePrice,400000)]]);
   let calls=0, interrupt=false;
@@ -314,7 +315,8 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     assert.equal(path,'/transactions');
     calls++;
     const selected=catalog.get(body.items[0].price_id);
-    const total=body.discount?'0':body.discount_id===upiId?'6000':body.discount_id?String(Number(selected.unit_price.amount)*60/100):selected.unit_price.amount;
+    const total=body.discount?'0':body.discount_id===upiId?'6000':body.discount_id===usdTestId?'70'
+      :body.discount_id?String(Number(selected.unit_price.amount)*60/100):selected.unit_price.amount;
     const transaction={
       id:id('txn_'), status:'draft', currency_code:body.currency_code, collection_mode:'automatic', subscription_id:null,
       custom_data:body.custom_data, items:[{quantity:1,price:selected}], discount_id:body.discount ? id('dsc_') : body.discount_id ?? null,
@@ -734,6 +736,26 @@ test('private payment ledger and signed live payment flow fulfill only the reser
       assert.equal((await deliver(upgradeEvent)).status,200);
       assert.equal((await weddingRow(basicBuyer.id)).package_type,'rsvp');
     }
+
+    const usdPilot = await createWedding('rsvp','draft','unpaid',false);
+    const unrelatedUsdWedding = await createWedding('rsvp','draft','unpaid',false);
+    config.usdCardTest = readLiveCheckoutConfig({...internationalEnv,
+      PADDLE_LIVE_USD_TEST_WEDDING_ID:usdPilot.id,PADDLE_LIVE_USD_TEST_DISCOUNT_ID:usdTestId}).usdCardTest;
+    assert.equal((await request(unrelatedUsdWedding.id,unrelatedUsdWedding.owner,'purchase','USDTEST70',undefined,'apply_discount','AE','USD')).status,400);
+    assert.equal((await request(usdPilot.id,usdPilot.owner,'purchase','USDTEST70',undefined,'apply_discount','GB','GBP')).status,400);
+    assert.equal((await request(usdPilot.id,usdPilot.owner,'purchase','USDTEST70',undefined,'apply_discount','IN','INR')).status,400);
+    const usdPilotApply = await request(usdPilot.id,usdPilot.owner,'purchase','USDTEST70',undefined,'apply_discount','AE','USD');
+    assert.equal(usdPilotApply.status,200);
+    const {purchase:usdPilotQuote} = await usdPilotApply.json();
+    assert.equal(usdPilotQuote.amount-usdPilotQuote.discountAmount,70);
+    assert.equal(usdPilotQuote.currency,'USD');
+    const usdPilotTxn = mockTransactions.get(usdPilotQuote.transactionId);
+    assert.equal(usdPilotTxn.details.totals.grand_total,'70');
+    await assert.rejects(ledger.reserve(await weddingRow(unrelatedUsdWedding.id),'purchase',
+      config.internationalPrices.USD.rsvp,9900,false,randomUUID(),usdTestId,70,1,'USD'), {code:'P0003'});
+    assert.equal((await deliver(complete({...usdPilotTxn,payments:[{status:'captured'}]}))).status,200);
+    assert.equal((await weddingRow(usdPilot.id)).status,'published');
+    assert.equal((await ledger.list(usdPilot.id))[0].paid_amount,70);
 
     assert.deepEqual(await weddingRow(manual.id),manualSnapshot);
 
