@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { Session } from '@supabase/supabase-js';
 import { AuthContext, type AuthProfile, type AuthResult, type AuthContextValue } from './authContextState';
 import { isPasswordRecoveryCallback, isSupabaseConfigured, supabase } from '../lib/supabaseClient';
+import { clearGrowthJourney } from '../lib/growthTracking';
+import { rememberSetupPlan, rememberSetupTheme } from '../lib/setupPlan';
 
 const getFriendlyError = (error: unknown) => {
   if (error instanceof Error) return error.message;
@@ -107,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         email,
         password,
         options: {
+          emailRedirectTo: window.location.origin + '/create-wedding',
           data: {
             full_name: fullName,
             setup_plan: setup?.plan,
@@ -160,6 +163,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const { error } = await supabase.auth.signOut();
       if (!error) {
+        clearGrowthJourney();
+        rememberSetupPlan(null);
+        rememberSetupTheme(null);
         setSession(null);
         profileRequest.current?.abort();
         setProfileResult(null);

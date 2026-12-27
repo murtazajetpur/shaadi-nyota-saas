@@ -68,7 +68,7 @@ const renderRsvpSection = (
 
   return (
     <Section4
-      key={section.id}
+      key={previewOnlyRsvp ? section.id + ':' + guest?.id : section.id}
       rsvp={data.rsvp}
       weddingId={weddingId}
       weddingSlug={data.wedding.slug}

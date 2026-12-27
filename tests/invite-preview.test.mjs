@@ -16,7 +16,7 @@ test('share cards use the correct public, personalized and group routes without 
   const settings={whatsapp_preview_title:'<Example> Invitation',whatsapp_preview_description:'Wedding details',whatsapp_preview_image_src:'/assets/example.png'};
   try {
     await mkdir(join(directory,'dist'));
-    await writeFile(join(directory,'dist','index.html'),'<html><head><title>Shaadi Nyota</title></head><body>App</body></html>');
+    await writeFile(join(directory,'dist','app-shell.html'),'<html><head><title>Shaadi Nyota</title></head><body>App</body></html>');
     process.chdir(directory);
     process.env.VITE_SUPABASE_URL='https://test.invalid';
     process.env.VITE_SUPABASE_ANON_KEY='test-key';
@@ -30,13 +30,17 @@ test('share cards use the correct public, personalized and group routes without 
     };
     async function render(query){
       let output;
+      const headers={};
       const response={
-        setHeader(){},
+        setHeader(key,value){headers[key]=value;},
         status(status){this.code=status;return this;},
         send(html){output=html;return this;},
       };
       await handler({query,headers:{}},response);
       assert.equal(response.code,200);
+      assert.equal(headers['X-Robots-Tag'],'noindex, nofollow');
+      assert.equal(headers['Cache-Control'],'private, no-store');
+      assert.equal(headers['Referrer-Policy'],'no-referrer');
       return output;
     }
     const publicPage=await render({slug:'example'});

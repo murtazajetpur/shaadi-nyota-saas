@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PackageType, PaymentStatus, WeddingStatus } from '../data/sampleWeddingData';
 import { formatRegionalPrice, type MarketQuote, type PaddleCurrency } from './paddleMarket';
+import { recordGrowthMilestone } from './growthTracking';
 
 export type PaddlePurpose = 'purchase' | 'upgrade';
 export type PaddlePayment = {
@@ -132,6 +133,8 @@ export function useLivePaddlePayment(weddingId?: string, token?: string) {
       if (version !== revision.current) return;
       setResult({ scope, data, error: '' });
       if (data?.checkoutPath && /^\/checkout\?_ptxn=txn_[a-z0-9]{26}$/.test(data.checkoutPath)) {
+        const transaction = new URLSearchParams(data.checkoutPath.split('?')[1]).get('_ptxn');
+        if (transaction) void recordGrowthMilestone('checkout_start', token, weddingId, transaction);
         window.location.assign(data.checkoutPath);
       }
     } catch (error) {

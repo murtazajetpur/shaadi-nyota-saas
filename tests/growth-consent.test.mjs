@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import * as publicPages from '../src/lib/publicGrowthPages.ts';
+
+const source = await readFile(new URL('../src/lib/growthTracking.ts', import.meta.url), 'utf8');
+const code = ts.transpileModule(source.replaceAll('import.meta.env', 'testEnv'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+
+function harness({ pathname = '/', origin = publicPages.siteOrigin, ready = 'true' } = {}) {
+  const storage = new Map();
+  const requests = [];
+  const scripts = [];
+  const window = { localStorage: {
+    getItem: key => storage.get(key),
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  } };
+  const location = { origin, pathname, search: '?utm_source=instagram&utm_medium=organic_social&utm_campaign=sn30&utm_content=palace_story&secret=private-token' };
+  const exports = {};
+  runInNewContext(code, {
+    exports, window, location, URL, URLSearchParams,
+    require: () => publicPages,
+    crypto: { randomUUID },
+    testEnv: { PROD: true, VITE_GROWTH_PRODUCTION: 'true', VITE_GA4_MANUAL_EVENTS_READY: ready, VITE_GA4_MEASUREMENT_ID: 'G-9HDEC69BWC' },
+    document: {
+      referrer: 'https://chatgpt.com/private-conversation?secret=private-token',
+      head: { append: script => scripts.push(script) },
+      createElement: () => ({}),
+      cookie: '_ga=abc',
+    },
+    fetch: (url, request) => {
+      requests.push({ url, body: JSON.parse(request.body) });
+      return Promise.resolve();
+    },
+  });
+  return { tracking: exports, requests, scripts, window, location, storage };
+}
+
+test('GA4 and attribution honour consent, safe dimensions and public document boundaries', () => {
+  const h = harness();
+  const page = { path: '/', title: publicPages.homeMetadata.title, category: 'home' };
+  h.tracking.activateGrowthPage(page);
+  h.tracking.setGrowthConsent('denied');
+  h.tracking.activateGrowthPage(page);
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.scripts.length, 0);
+
+  h.tracking.setGrowthConsent('granted');
+  h.tracking.activateGrowthPage(page);
+  h.tracking.activateGrowthPage(page);
+  h.tracking.trackGrowth('create_click', { plan: 'rsvp' });
+  assert.equal(h.scripts.length, 1);
+  assert.equal(h.scripts[0].src, 'https://www.googletagmanager.com/gtag/js?id=G-9HDEC69BWC');
+  const queue = h.window.dataLayer;
+  assert.equal(queue.find(args => args[0] === 'config')[2].send_page_view, false);
+  assert.equal(queue.filter(args => args[1] === 'page_view').length, 1);
+  assert.equal(queue.find(args => args[1] === 'page_view')[2].page_referrer, 'https://chatgpt.com/');
+  assert.doesNotMatch(JSON.stringify({ queue, requests: h.requests }), /private-token|private-conversation/);
+  assert.equal(h.requests[0].body.first.source, 'instagram');
+
+  h.tracking.activateGrowthPage(page, true);
+  assert.equal(queue.filter(args => args[1] === 'page_view').length, 2);
+  h.tracking.setGrowthConsent('denied');
+  assert.equal(h.window['ga-disable-G-9HDEC69BWC'], true);
+  assert.equal(h.storage.has('sn-growth-journey'), false);
+  const denied = queue.length;
+  h.tracking.trackGrowth('create_click');
+  assert.equal(queue.length, denied);
+  h.tracking.setGrowthConsent('granted');
+  h.tracking.activateGrowthPage(page);
+  h.tracking.trackGrowth('create_click');
+  assert.equal(h.window['ga-disable-G-9HDEC69BWC'], false);
+  assert.equal(queue.filter(args => args[1] === 'page_view').length, 2);
+  const beforePrivate = h.requests.length;
+  h.location.pathname = '/wedding/invite/private-code';
+  h.tracking.activateGrowthPage(page);
+  h.tracking.trackGrowth('create_click');
+  assert.equal(h.requests.length, beforePrivate);
+});
+
+test('preview and unverified Google stream settings cannot load the production tag', () => {
+  const page = { path: '/', title: publicPages.homeMetadata.title, category: 'home' };
+  for (const options of [{ origin: 'https://preview.example.test' }, { ready: 'false' }]) {
+    const h = harness(options);
+    h.tracking.setGrowthConsent('granted');
+    h.tracking.activateGrowthPage(page);
+    assert.equal(h.scripts.length, 0);
+    if (options.origin) assert.equal(h.requests.length, 0);
+  }
+});

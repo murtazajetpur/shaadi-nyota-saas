@@ -1,0 +1,7 @@
+.growth-consent, .growth-preferences { margin: 0 auto; max-width: 42rem; padding: .75rem 1rem; color: #493033; background: #fffaf6; font: 1rem/1.5 system-ui, sans-serif; }
+.growth-consent p { margin: 0 0 .5rem; }
+.growth-consent button, .growth-preferences button { font: inherit; margin: .2rem .6rem .2rem 0; padding: .35rem .75rem; color: inherit; background: white; border: 1px solid #8f7473; border-radius: .3rem; cursor: pointer; }
+.growth-demo-actions { padding: 1rem; background: #fffaf6; color: #493033; font: 1rem/1.5 system-ui, sans-serif; }
+.growth-demo-actions a, .growth-demo-actions button { display: inline-block; font: inherit; padding: .45rem .55rem; margin: .2rem; color: inherit; background: white; border: 1px solid #8f7473; border-radius: .3rem; }
+.growth-demo-actions a:focus-visible, .growth-demo-actions button:focus-visible, .growth-consent button:focus-visible { outline: 2px solid #60333e; outline-offset: 2px; }
+.growth-demo-actions button[aria-pressed="true"] { background: #60333e; color: white; }

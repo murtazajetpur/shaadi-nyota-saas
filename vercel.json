@@ -2,10 +2,18 @@
     "$schema": "https://openapi.vercel.sh/vercel.json",
     "functions": {
         "api/invite-preview.js": {
-            "includeFiles": "dist/index.html"
+            "includeFiles": "dist/app-shell.html"
         }
     },
     "rewrites": [
+        {
+            "source": "/robots.txt",
+            "destination": "/api/robots"
+        },
+        {
+            "source": "/guides/:rest+",
+            "destination": "/api/guide-not-found"
+        },
         {
             "source": "/terms",
             "destination": "/terms.html"
@@ -20,7 +28,7 @@
         },
         {
             "source": "/checkout",
-            "destination": "/"
+            "destination": "/app-shell.html"
         },
         {
             "source": "/:slug/invite/:guestCode",
@@ -35,11 +43,23 @@
             "destination": "/api/invite-preview?slug=:slug"
         },
         {
-            "source": "/(.*)",
-            "destination": "/"
+            "source": "/:rest+",
+            "destination": "/app-shell.html"
         }
     ],
     "headers": [
+        {
+            "source": "/sitemap.xml",
+            "headers": [{ "key": "Content-Type", "value": "application/xml; charset=utf-8" }]
+        },
+        {
+            "source": "/:surface(login|signup|dashboard|admin|create-wedding|forgot-password|reset-password|checkout|templates|marketing-envelope-preview|app-shell.html)/:rest*",
+            "headers": [
+                { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+                { "key": "Cache-Control", "value": "private, no-store" },
+                { "key": "Referrer-Policy", "value": "no-referrer" }
+            ]
+        },
         {
             "source": "/__device-preview.html",
             "headers": [

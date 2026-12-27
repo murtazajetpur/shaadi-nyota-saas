@@ -1,5 +1,7 @@
 import { formatRegionalPrice, usePaddleMarket } from '../lib/paddleMarket';
 import MarketPriceStatus from './MarketPriceStatus';
+import { recordGrowthMilestone } from '../lib/growthTracking';
+import { catalogueDemos } from '../lib/publicGrowthPages';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import './CreateWeddingPage.css';
 import { readSetupPlan, rememberSetupPlan, readSetupTheme, rememberSetupTheme, setupQuery, validSetupPlan, validSetupTheme, type SetupTheme } from '../lib/setupPlan';
@@ -21,9 +23,10 @@ import {
 export default function CreateWeddingPage() {
   const pricing = usePaddleMarket();
   const quote = pricing.quote;
-  const { user, loading, isConfigured } = useAuth();
+  const { user, session, loading, isConfigured } = useAuth();
   const searchParams = new URLSearchParams(window.location.search);
-  const initialPackageType = validSetupPlan(searchParams.get('plan')) ?? validSetupPlan(readSetupPlan()) ?? validSetupPlan(user?.user_metadata?.setup_plan) ?? 'basic';
+  const explicitPlan = validSetupPlan(searchParams.get('plan')) ?? readSetupPlan() ?? validSetupPlan(user?.user_metadata?.setup_plan);
+  const initialPackageType = explicitPlan ?? 'basic';
   const initialTheme = validSetupTheme(searchParams.get('theme')) ?? readSetupTheme() ?? validSetupTheme(user?.user_metadata?.setup_theme) ?? defaultThemeKey;
   const [brideName, setBrideName] = useState('');
   const [groomName, setGroomName] = useState('');
@@ -38,10 +41,16 @@ export default function CreateWeddingPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCheckingWedding, setIsCheckingWedding] = useState(isConfigured);
   const [accountChecked, setAccountChecked] = useState(false);
+  const [existingWedding, setExistingWedding] = useState(false);
   const [accountCheckAttempt, setAccountCheckAttempt] = useState(0);
   const [error, setError] = useState('');
   const submitInFlight = useRef(false);
   const userId = user?.id;
+  const token = session?.access_token;
+
+  useEffect(() => {
+    if (userId && token) void recordGrowthMilestone('signup_complete', token);
+  }, [userId, token]);
 
   const suggestedDisplayName = useMemo(() => {
     if (!brideName.trim() && !groomName.trim()) return '';
@@ -63,9 +72,9 @@ export default function CreateWeddingPage() {
   useEffect(() => {
     if (!isConfigured || loading) return;
     if (!userId) {
-      rememberSetupPlan(initialPackageType);
+      rememberSetupPlan(explicitPlan);
       rememberSetupTheme(initialTheme);
-      window.location.href = '/signup' + setupQuery(initialPackageType, initialTheme);
+      window.location.href = '/signup' + setupQuery(explicitPlan, initialTheme);
       return;
     }
 
@@ -80,7 +89,7 @@ export default function CreateWeddingPage() {
         if (wedding) {
           rememberSetupPlan(null);
           rememberSetupTheme(null);
-          window.location.href = '/dashboard';
+          setExistingWedding(true);
           return;
         }
         setError('');
@@ -100,7 +109,7 @@ export default function CreateWeddingPage() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [initialPackageType, initialTheme, isConfigured, loading, userId, accountCheckAttempt]);
+  }, [explicitPlan, initialTheme, isConfigured, loading, userId, accountCheckAttempt]);
 
   const handleSlugChange = (value: string) => {
     setSlugEdited(true);
@@ -156,6 +165,9 @@ export default function CreateWeddingPage() {
         return;
       }
 
+      if (result.wedding?.id && session?.access_token) {
+        void recordGrowthMilestone('draft_saved', session.access_token, result.wedding.id);
+      }
       rememberSetupPlan(null);
       rememberSetupTheme(null);
       window.location.href = '/dashboard';
@@ -177,6 +189,16 @@ export default function CreateWeddingPage() {
         </section>
       </main>
     );
+  }
+
+  if (existingWedding) {
+    const demo = Object.keys(catalogueDemos).find(path => catalogueDemos[path as keyof typeof catalogueDemos].theme === theme);
+    return <main className="create-wedding-page"><section className="create-wedding-card">
+      <h1>You already have a wedding website</h1>
+      <p>Continue editing your existing wedding from the dashboard. Your demo selection hasn’t changed it.</p>
+      <p><a href="/dashboard">Go to your wedding dashboard</a></p>
+      <p><a href={demo ?? '/#openings'}>Back to the demo</a></p>
+    </section></main>;
   }
 
   return (
@@ -248,7 +270,7 @@ export default function CreateWeddingPage() {
           <div className="package-selection">
             <div>
               <span>Package</span>
-              <p>Choose the plan for this wedding. Admin can adjust it later if needed.</p>
+              <p>Basic includes a shared website link. Choose Pro for personalised schedules and event-wise RSVP.</p>
             </div>
             <div className="package-options">
               {activePackageOptions.map((option) => (

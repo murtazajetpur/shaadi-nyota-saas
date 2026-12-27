@@ -3,6 +3,7 @@ import { Clock3, Link2Off, ShieldAlert } from 'lucide-react';
 import PaymentProgress from './components/PaymentProgress';
 import './App.css';
 import { AuthProvider } from './context/AuthContext';
+import { catalogueDemo, cleanPublicPath } from './lib/publicGrowthPages';
 import { useAuth } from './context/authContextState';
 import {
   defaultWeddingSlug,
@@ -54,25 +55,7 @@ const MarketingHome = lazy(() => import('./components/MarketingHome'));
 const MarketingEnvelopePreview = lazy(() => import('./components/MarketingEnvelopePreview'));
 const WeddingDesignPreviews = lazy(() => import('./components/WeddingDesignPreviews'));
 
-const templateDemoRoutes: Record<string, { slug: string; inviteCode: string; title: string; sampleSlug?: string }> = {
-  'classic-envelope': {
-    slug: 'mahesh-neha',
-    inviteCode: 'lvpehh',
-    title: 'Classic Envelope Demo',
-  },
-  'scroll-opening': {
-    slug: 'sahil-ruhana',
-    inviteCode: '0gcbvj',
-    title: 'Scroll Opening Demo',
-  },
-  'palace-door-opening': {
-    slug: 'palace-door-demo',
-    inviteCode: 'demo-palace-guest',
-    sampleSlug: 'ali-sara',
-    title: 'Palace Door Opening Demo',
-  },
-};
-
+const CatalogueDemo = lazy(() => import('./components/CatalogueDemo'));
 type PublicInviteStatusType = 'not-found' | 'not-live' | 'unavailable';
 
 function NotFound({
@@ -147,152 +130,6 @@ function RedirectToLogin() {
     <AccessMessage
       title="Login required"
       message="Redirecting you to login..."
-    />
-  );
-}
-
-function TemplateDemoRoute({ demoKey }: { demoKey?: string }) {
-  const demo = demoKey ? templateDemoRoutes[demoKey] : undefined;
-  const [isLoadingInvite, setIsLoadingInvite] = useState(Boolean(demo && !demo.sampleSlug && isSupabaseConfigured));
-  const [supabaseData, setSupabaseData] = useState<{
-    data: SampleWeddingData;
-    weddingId?: string;
-    guest?: WeddingGuest;
-    visibleEvents?: WeddingEvent[];
-  } | null>(null);
-  const [supabaseError, setSupabaseError] = useState('');
-
-  useNoindexPage(demo?.title ?? 'Template Demo');
-
-  useEffect(() => {
-    if (!demo) return;
-
-    const preventContextMenu = (event: MouseEvent) => event.preventDefault();
-    const preventDragStart = (event: DragEvent) => {
-      if ((event.target as HTMLElement | null)?.tagName === 'IMG') {
-        event.preventDefault();
-      }
-    };
-
-    document.addEventListener('contextmenu', preventContextMenu);
-    document.addEventListener('dragstart', preventDragStart);
-    return () => {
-      document.removeEventListener('contextmenu', preventContextMenu);
-      document.removeEventListener('dragstart', preventDragStart);
-    };
-  }, [demo]);
-
-  useEffect(() => {
-    let mounted = true;
-
-    const loadInvite = async () => {
-      if (!demo || demo.sampleSlug || !isSupabaseConfigured) {
-        setIsLoadingInvite(false);
-        return;
-      }
-
-      setIsLoadingInvite(true);
-      const result = await loadSupabasePersonalizedInvite(demo.slug, demo.inviteCode);
-      if (!mounted) return;
-
-      if (result.error) {
-        console.error('Template demo load failed:', result.error);
-        setSupabaseError(result.error);
-        setSupabaseData(null);
-      } else if (result.wedding) {
-        setSupabaseError('');
-        setSupabaseData({
-          data: result.wedding,
-          weddingId: result.weddingId,
-          guest: result.guest,
-          visibleEvents: result.visibleEvents,
-        });
-      } else {
-        setSupabaseError('Template demo not found.');
-        setSupabaseData(null);
-      }
-
-      setIsLoadingInvite(false);
-    };
-
-    void loadInvite();
-
-    return () => {
-      mounted = false;
-    };
-  }, [demo]);
-
-  if (!demo) {
-    return (
-      <NotFound
-        title="Template preview not found"
-        message="Please choose one of the available Shaadi Nyota template previews."
-      />
-    );
-  }
-
-  if (isLoadingInvite) {
-    return <AccessMessage title="Loading template demo" message="Please wait while we load this protected preview." />;
-  }
-
-  const sample = demo.sampleSlug ? getWeddingBySlug(demo.sampleSlug) : undefined;
-  // The Palace Door catalogue demo uses the bundled example, with a separate
-  // slug and guest identity. It never reads or writes a customer wedding.
-  const sampleGuest: WeddingGuest | undefined = sample && {
-    id: demo.inviteCode,
-    guestName: 'Example family',
-    phone: '',
-    category: 'Demo',
-    inviteCode: demo.inviteCode,
-    invitedCount: 4,
-    invitedEventIds: sample.events.map((event) => event.id),
-    invitedEventCounts: Object.fromEntries(sample.events.map((event) => [event.id, 4])),
-  };
-  const sampleData = sample && sampleGuest ? {
-    ...sample,
-    wedding: { ...sample.wedding, slug: demo.slug, pageTitle: demo.title },
-    rsvp: { ...sample.rsvp, guests: [sampleGuest] },
-  } : undefined;
-  const fallbackData = !isSupabaseConfigured ? getWeddingBySlug(demo.slug) : undefined;
-  const data = sampleData ?? supabaseData?.data ?? fallbackData;
-  const guest = sampleGuest ?? supabaseData?.guest ?? (data ? getGuestByInviteCode(data, demo.inviteCode) : undefined);
-  const visibleEvents = supabaseData?.visibleEvents ?? (data && guest ? getEventsForGuest(data, guest) : undefined);
-
-  if (!data) {
-    return (
-      <NotFound
-        title="Template demo unavailable"
-        message={supabaseError || 'This template preview could not be loaded. Please try again later.'}
-      />
-    );
-  }
-
-  if (data.wedding.status === 'suspended') {
-    return (
-      <NotFound
-        title="Template demo unavailable"
-        message="This template preview is currently unavailable."
-      />
-    );
-  }
-
-  if (!guest) {
-    return (
-      <NotFound
-        title="Template invite not found"
-        message="This protected template preview requires its demo invite record."
-      />
-    );
-  }
-
-  return (
-    <InviteExperience
-      data={data}
-      weddingId={supabaseData?.weddingId}
-      guest={guest}
-      visibleEvents={visibleEvents}
-      personalizedInviteMode
-      demoPreviewMode
     />
   );
 }
@@ -831,7 +668,10 @@ function AppRoutes() {
   }
 
   if (isTemplateDemo) {
-    return <TemplateDemoRoute demoKey={secondSegment} />;
+    const path = cleanPublicPath(window.location.pathname);
+    const demo = catalogueDemo(path);
+    return demo ? <CatalogueDemo path={path} demo={demo} /> :
+      <NotFound title="Template preview not found" message="Choose one of the available Shaadi Nyota template previews." />;
   }
 
   if (firstSegment === 'mahesh-neha' && secondSegment === 'preview') {

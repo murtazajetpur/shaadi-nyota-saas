@@ -68,7 +68,7 @@ const getAssetById = <T extends { id: string }>(assets: T[], id: string) => (
   assets.find((asset) => asset.id === id)
 );
 
-const getTemplateCreationDefaults = (templateKey: string) => {
+export const getTemplateCreationDefaults = (templateKey: string) => {
   const normalizedTemplateKey = normalizeTemplateKey(templateKey);
   const defaults = getThemeDefaults(normalizedTemplateKey);
   const openingAnimation = getAssetById(assetRegistry.sections.openingReveal.animations, defaults.openingRevealAnimationId);
@@ -116,7 +116,7 @@ export const createSlugFromNames = (brideName: string, groomName: string) => {
 };
 
 const reservedWeddingSlugs = new Set([
-  'admin', 'api', 'assets', 'checkout', 'create-wedding', 'dashboard', 'forgot-password',
+  'admin', 'api', 'assets', 'checkout', 'create-wedding', 'dashboard', 'forgot-password', 'guides',
   'login', 'marketing-envelope-preview', 'privacy-policy', 'refund-policy', 'reset-password',
   'signup', 'templates', 'terms',
 ]);

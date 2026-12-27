@@ -1,5 +1,6 @@
 import { formatRegionalPrice, usePaddleMarket } from '../lib/paddleMarket';
 import MarketPriceStatus from './MarketPriceStatus';
+import { homeMetadata } from '../lib/publicGrowthPages';
 import { useEffect, useState } from 'react';
 import './MarketingHome.css';
 import { getOptimizedAssetPath } from '../data/assetRegistry';
@@ -216,6 +217,9 @@ function ShowcaseImage({
       alt={alt}
       loading={eager ? 'eager' : 'lazy'}
       decoding="async"
+      width={eager ? 720 : undefined}
+      height={eager ? 1280 : undefined}
+      fetchPriority={eager ? 'high' : undefined}
       draggable={false}
     />
   );
@@ -317,7 +321,7 @@ export default function MarketingHome() {
   };
 
   useEffect(() => {
-    document.title = 'Shaadi Nyota | Premium Wedding Websites';
+    document.title = homeMetadata.title;
     const previousBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = 'auto';
 
@@ -344,14 +348,13 @@ export default function MarketingHome() {
       <section className="marketing-hero">
         <div className="marketing-hero-copy">
           <p className="marketing-eyebrow">Premium Indian wedding websites</p>
-          <h1>Create a wedding invitation that feels like you.</h1>
+          <h1>One wedding. A personal invitation for each family.</h1>
           <p>
-            Create a mobile-first wedding invite with cinematic openings, event-wise guest links,
-            RSVP tracking, and a closing note that feels personal.
+            Share a wedding website with Basic. With Pro, choose each family’s events and collect RSVPs for each function.
           </p>
           <div className="marketing-hero-actions">
-            <a className="marketing-btn primary" href="/create-wedding">Create your website</a>
-            <a className="marketing-btn secondary" href="/templates/classic-envelope">View a demo</a>
+            <a className="marketing-btn primary" href="/templates/classic-envelope">Compare two family invites</a>
+            <a className="marketing-btn secondary" href="#openings">Explore designs</a>
           </div>
           <div className="marketing-hero-chips" aria-label="Product highlights">
             {trustValues.map((item) => (

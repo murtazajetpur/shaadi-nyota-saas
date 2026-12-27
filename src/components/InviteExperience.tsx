@@ -1,5 +1,5 @@
 import './WeddingTypographyFonts.css';
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import Hero from './Hero';
 import Section2 from './Section2';
 import AudioPlayer from './AudioPlayer';
@@ -26,6 +26,9 @@ interface InviteExperienceProps {
   forceEventsVisible?: boolean;
   demoPreviewMode?: boolean;
   openInvitation?: PublicOpenInvitation;
+  demoActions?: ReactNode;
+  demoClosing?: ReactNode;
+  onDemoReveal?: () => void;
 }
 
 interface ClassicInviteExperienceProps extends InviteExperienceProps {
@@ -45,6 +48,9 @@ function ClassicInviteExperience({
   previewScrollFrame = false,
   forceSectionsVisible = false,
   demoPreviewMode = false,
+  demoActions,
+  demoClosing,
+  onDemoReveal,
   openInvitation,
   eventsToShow,
   sectionConfig,
@@ -78,6 +84,13 @@ function ClassicInviteExperience({
     }
     setHeroDone(true);
   }, [data.hero.skipRevealImage]);
+  const demoRevealSent = useRef(false);
+  useEffect(() => {
+    if (heroDone && !demoRevealSent.current && onDemoReveal) {
+      demoRevealSent.current = true;
+      onDemoReveal();
+    }
+  }, [heroDone, onDemoReveal]);
 
   useEffect(() => {
     if (!heroStarted) return;
@@ -135,9 +148,10 @@ function ClassicInviteExperience({
       ) : (hasEvents || hasGuestRsvp) && (
         <nav className="invite-quick-actions" aria-label="Invitation shortcuts">
           {hasEvents && <a href="#invited-events">View events</a>}
-          {hasGuestRsvp && <a href="#invitation-rsvp">RSVP</a>}
+          {hasGuestRsvp && <a href="#invitation-rsvp">{demoActions ? 'Try RSVP · Pro demo' : 'RSVP'}</a>}
         </nav>
       ))}
+      {heroDone && demoActions}
 
       {sectionsMounted && (
         <WeddingSectionRenderer
@@ -153,6 +167,7 @@ function ClassicInviteExperience({
           previewOnlyRsvp={previewOnlyRsvp}
         />
       )}
+      {heroDone && demoClosing}
     </div>
   );
 
@@ -190,6 +205,9 @@ export default function InviteExperience({
   forceSectionsVisible = false,
   forceEventsVisible = false,
   demoPreviewMode = false,
+  demoActions,
+  demoClosing,
+  onDemoReveal,
   openInvitation,
 }: InviteExperienceProps) {
   const eventsToShow = requirePersonalizedInvite ? [] : visibleEvents ?? data.events;
@@ -224,6 +242,9 @@ export default function InviteExperience({
       previewScrollFrame={previewScrollFrame}
       forceSectionsVisible={forceSectionsVisible}
       demoPreviewMode={demoPreviewMode}
+      demoActions={demoActions}
+      demoClosing={demoClosing}
+      onDemoReveal={onDemoReveal}
       openInvitation={openInvitation}
       eventsToShow={eventsToShow}
       sectionConfig={sectionConfig}

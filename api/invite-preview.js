@@ -80,7 +80,7 @@ const getInvitePreviewSettings = async (slug, kind, inviteCode) => {
 const injectPreviewMeta = (html, metadata) => {
   const cleanedHtml = html
     .replace(/<title>[\s\S]*?<\/title>/i, '')
-    .replace(/<meta\s+name=["']description["'][^>]*>/gi, '')
+    .replace(/<meta\s+name=["'](?:description|robots)["'][^>]*>/gi, '')
     .replace(/<meta\s+(?:property|name)=["'](?:og|twitter):[^"']+["'][^>]*>/gi, '')
     .replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '');
 
@@ -105,6 +105,9 @@ const injectPreviewMeta = (html, metadata) => {
 };
 
 export default async function handler(request, response) {
+  response.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  response.setHeader('Cache-Control', 'private, no-store');
+  response.setHeader('Referrer-Policy', 'no-referrer');
   const slug = firstQueryValue(request.query.slug)?.trim().toLowerCase();
   const groupCode = firstQueryValue(request.query.groupCode)?.trim();
   const guestCode = firstQueryValue(request.query.guestCode)?.trim();
@@ -116,7 +119,7 @@ export default async function handler(request, response) {
 
   let html;
   try {
-    html = await readFile(join(process.cwd(), 'dist', 'index.html'), 'utf8');
+    html = await readFile(join(process.cwd(), 'dist', 'app-shell.html'), 'utf8');
   } catch {
     return response.status(500).send('Could not load the invitation website.');
   }

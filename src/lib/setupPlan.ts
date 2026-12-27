@@ -1,5 +1,20 @@
 const key = 'shaadi-nyota-setup-plan';
 const themeKey = 'shaadi-nyota-setup-theme';
+const setupLifetime = 7 * 86400000;
+
+function readChoice(key: string) {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(key) ?? 'null');
+    return value?.until > Date.now() ? value.choice : null;
+  } catch { return null; }
+}
+
+function rememberChoice(key: string, choice: string | null) {
+  try {
+    if (choice) window.localStorage.setItem(key, JSON.stringify({ choice, until: Date.now() + setupLifetime }));
+    else window.localStorage.removeItem(key);
+  } catch { /* The URL and account metadata still carry valid choices. */ }
+}
 
 export type SetupPlan = 'basic' | 'rsvp';
 export type SetupTheme = 'envelope-opening' | 'scroll-opening' | 'palace-door-opening';
@@ -13,27 +28,19 @@ export function validSetupTheme(value: unknown): SetupTheme | null {
 }
 
 export function readSetupPlan() {
-  try { return window.localStorage.getItem(key); }
-  catch { return null; }
+  return validSetupPlan(readChoice(key));
 }
 
 export function rememberSetupPlan(plan: 'basic' | 'rsvp' | null) {
-  try {
-    if (plan) window.localStorage.setItem(key, plan);
-    else window.localStorage.removeItem(key);
-  } catch { /* The plan remains available in the current URL. */ }
+  rememberChoice(key, plan);
 }
 
 export function readSetupTheme() {
-  try { return validSetupTheme(window.localStorage.getItem(themeKey)); }
-  catch { return null; }
+  return validSetupTheme(readChoice(themeKey));
 }
 
 export function rememberSetupTheme(theme: SetupTheme | null) {
-  try {
-    if (theme) window.localStorage.setItem(themeKey, theme);
-    else window.localStorage.removeItem(themeKey);
-  } catch { /* The current URL and account metadata also preserve the selection. */ }
+  rememberChoice(themeKey, theme);
 }
 
 export function setupQuery(plan: SetupPlan | null, theme: SetupTheme | null) {
