@@ -5,9 +5,6 @@ import { useEffect, useState } from 'react';
 import './MarketingHome.css';
 import { getOptimizedAssetPath } from '../data/assetRegistry';
 import { buildPaymentWhatsAppUrl } from '../data/paymentConfig';
-import Section2 from './Section2';
-import { EventSection } from './Section3';
-import type { WeddingEvent } from '../data/sampleWeddingData';
 
 const templateCards = [
   {
@@ -41,117 +38,6 @@ const trustValues = [
   'Section-wise styling',
   'Guest-wise links',
   'RSVP ready',
-];
-
-const storyExamples = [
-  {
-    label: 'Romantic',
-    displayName: 'Aarav & Meera',
-    introLine: 'are getting married',
-    title: 'Two Hearts, One Beginning',
-    copy: 'A celebration of love, family, and the journey ahead.',
-    image: '/assets/our-story/images/story-holding-hands-02.png',
-  },
-  {
-    label: 'Royal',
-    displayName: 'Kabir & Anaya',
-    introLine: 'are getting married',
-    title: 'A Love Written in Grace',
-    copy: 'From the first meeting to forever, every moment becomes part of the story.',
-    image: '/assets/our-story/images/story-arch-pose-01.png',
-  },
-  {
-    label: 'Floral',
-    displayName: 'Riya & Arjun',
-    introLine: 'are getting married',
-    title: 'Our Beautiful Beginning',
-    copy: 'Join us as we begin a new chapter surrounded by blessings and joy.',
-    image: '/assets/our-story/images/story-floral-swing-02.png',
-  },
-  {
-    label: 'Minimal',
-    displayName: 'Isha & Dev',
-    introLine: 'are getting married',
-    title: 'Together, Always',
-    copy: 'A simple, elegant space for the couple story.',
-    image: '/assets/our-story/images/story-back-walk-01.png',
-  },
-];
-
-const eventExamples = [
-  {
-    label: 'Haldi',
-    eventVisualKey: 'event-haldi-premium-06',
-    eventTextStyle: 'dark',
-    date: 'Friday, 24 January 2026',
-    time: '10:00 AM onwards',
-    venue: 'The Royal Courtyard, Jaipur',
-    copy: 'A joyful morning of colors, blessings, and laughter.',
-    image: '/assets/thumbnails/events/haldi/event-haldi-premium-06.webp',
-  },
-  {
-    label: 'Mehendi',
-    eventVisualKey: 'event-mehendi-premium-03',
-    eventTextStyle: 'dark',
-    date: 'Friday, 24 January 2026',
-    time: '4:00 PM onwards',
-    venue: 'Garden Pavilion',
-    copy: 'An evening of music, mehendi, and memories.',
-    image: '/assets/thumbnails/events/mehendi/event-mehendi-premium-01.webp',
-  },
-  {
-    label: 'Sangeet',
-    eventVisualKey: 'event-sangeet-premium-05',
-    eventTextStyle: 'light',
-    date: 'Saturday, 25 January 2026',
-    time: '7:30 PM onwards',
-    venue: 'Grand Ballroom',
-    copy: 'A night of performances, dancing, and celebration.',
-    image: '/assets/thumbnails/events/sangeet/event-sangeet-premium-05.webp',
-  },
-  {
-    label: 'Wedding',
-    eventVisualKey: 'event-wedding-premium-16',
-    eventTextStyle: 'dark',
-    date: 'Sunday, 26 January 2026',
-    time: '11:30 AM onwards',
-    venue: 'Palace Lawns',
-    copy: 'Join us for the beginning of forever.',
-    image: '/assets/thumbnails/events/wedding/event-wedding-premium-16.webp',
-  },
-  {
-    label: 'Reception',
-    eventVisualKey: 'event-reception-premium-02',
-    eventTextStyle: 'dark',
-    date: 'Sunday, 26 January 2026',
-    time: '8:00 PM onwards',
-    venue: 'Crystal Banquet',
-    copy: 'Celebrate the newlyweds with dinner, joy, and blessings.',
-    image: '/assets/thumbnails/events/reception/event-reception-premium-02.webp',
-  },
-  {
-    label: 'Celebration',
-    eventVisualKey: 'event-generic-premium-01',
-    eventTextStyle: 'dark',
-    date: 'Custom event',
-    time: 'As planned',
-    venue: 'Your chosen venue',
-    copy: 'Add any family celebration with its own artwork and guest visibility.',
-    image: '/assets/thumbnails/events/generic/event-generic-premium-01.webp',
-  },
-];
-
-const functionNames = [
-  'Haldi',
-  'Mehendi',
-  'Sangeet',
-  'Wedding',
-  'Reception',
-  'Nikaah',
-  'Walima',
-  'Engagement',
-  'Cocktail',
-  'Custom Events',
 ];
 
 const features = [
@@ -258,68 +144,9 @@ function HeroProductPreview() {
   );
 }
 
-function toMarketingWeddingEvent(event: (typeof eventExamples)[number]): WeddingEvent {
-  return {
-    id: event.label.toLowerCase(),
-    eventKey: event.label.toLowerCase(),
-    eventVisualKey: event.eventVisualKey,
-    eventTextStyle: event.eventTextStyle as WeddingEvent['eventTextStyle'],
-    eventAnimationKey: 'none',
-    eventName: event.label,
-    date: event.date,
-    startTime: event.time,
-    venueName: event.venue,
-    city: '',
-    mapsUrl: 'https://maps.google.com',
-    dressCode: '',
-    foregroundImageSrc: '',
-    backgroundImageSrc: '',
-    calendarTitle: `${event.label} Ceremony`,
-    calendarDescription: event.copy,
-  };
-}
-
-function toMarketingCouple(story: (typeof storyExamples)[number]) {
-  return {
-    enabled: true,
-    brideName: story.displayName.split('&')[1]?.trim() ?? 'Meera',
-    groomName: story.displayName.split('&')[0]?.trim() ?? 'Aarav',
-    displayName: story.displayName,
-    introLine: story.introLine,
-    blessingLine: '',
-    storyTitle: story.title,
-    storyText: story.copy,
-    backgroundImageSrc: story.image,
-    imageAlt: `${story.label} Our Story preview`,
-  };
-}
-
 export default function MarketingHome() {
   const pricing = usePaddleMarket();
   const quote = pricing.quote;
-  const [activeStoryIndex, setActiveStoryIndex] = useState(0);
-  const [activeEventIndex, setActiveEventIndex] = useState(0);
-  const activeStory = storyExamples[activeStoryIndex];
-  const activeStoryCouple = toMarketingCouple(activeStory);
-  const activeEvent = eventExamples[activeEventIndex];
-  const activeWeddingEvent = toMarketingWeddingEvent(activeEvent);
-
-  const showPreviousStory = () => {
-    setActiveStoryIndex((current) => (current === 0 ? storyExamples.length - 1 : current - 1));
-  };
-
-  const showNextStory = () => {
-    setActiveStoryIndex((current) => (current === storyExamples.length - 1 ? 0 : current + 1));
-  };
-
-  const showPreviousEvent = () => {
-    setActiveEventIndex((current) => (current === 0 ? eventExamples.length - 1 : current - 1));
-  };
-
-  const showNextEvent = () => {
-    setActiveEventIndex((current) => (current === eventExamples.length - 1 ? 0 : current + 1));
-  };
-
   useEffect(() => {
     document.title = homeMetadata.title;
     const previousBodyOverflow = document.body.style.overflow;
@@ -353,7 +180,7 @@ export default function MarketingHome() {
             Share a wedding website with Basic. With Pro, choose each family’s events and collect RSVPs for each function.
           </p>
           <div className="marketing-hero-actions">
-            <a className="marketing-btn primary" href="/templates/classic-envelope">Compare two family invites</a>
+            <a className="marketing-btn primary" href="/templates/classic-envelope">View invitation demo</a>
             <a className="marketing-btn secondary" href="#openings">Explore designs</a>
           </div>
           <div className="marketing-hero-chips" aria-label="Product highlights">
@@ -453,144 +280,6 @@ export default function MarketingHome() {
           ))}
         </div>
       </section>
-
-      <details className="marketing-more-examples" id="sections">
-        <summary>Explore website customization</summary>
-      <section className="marketing-section story-preview-section">
-        <div className="marketing-section-heading">
-          <p className="marketing-eyebrow">Our Story</p>
-          <h2>Tell the story in the same visual language as the invite.</h2>
-          <p>Pick a story visual, adjust the words, and keep the final section preview true to the guest website.</p>
-        </div>
-        <div className="story-invite-showcase">
-          <button
-            className="showcase-carousel-arrow previous"
-            type="button"
-            onClick={showPreviousStory}
-            aria-label="Show previous story"
-          >
-            &lsaquo;
-          </button>
-          <article className="story-invite-preview-card" aria-label={`${activeStory.label} Our Story section preview`}>
-            <div className="story-invite-phone">
-              <Section2 couple={activeStoryCouple} />
-            </div>
-          </article>
-          <button
-            className="showcase-carousel-arrow next"
-            type="button"
-            onClick={showNextStory}
-            aria-label="Show next story"
-          >
-            &rsaquo;
-          </button>
-        </div>
-        <div className="showcase-carousel-dots" aria-label="Our Story preview selector">
-          {storyExamples.map((story, index) => (
-            <button
-              key={story.label}
-              type="button"
-              className={index === activeStoryIndex ? 'active' : ''}
-              onClick={() => setActiveStoryIndex(index)}
-              aria-label={`Show ${story.label}`}
-              aria-current={index === activeStoryIndex ? 'true' : undefined}
-            />
-          ))}
-        </div>
-      </section>
-
-      <section className="marketing-section event-preview-section">
-        <div className="marketing-section-heading">
-          <p className="marketing-eyebrow">Event Sections</p>
-          <h2>Every function can carry its own mood.</h2>
-          <p>Use premium, sketch, or faceless visuals for each ceremony while keeping the invite connected.</p>
-        </div>
-        <div className="event-invite-showcase">
-          <button
-            className="showcase-carousel-arrow previous"
-            type="button"
-            onClick={showPreviousEvent}
-            aria-label="Show previous event"
-          >
-            &lsaquo;
-          </button>
-          <article className="event-invite-preview-card" aria-label={`${activeEvent.label} invite section preview`}>
-            <div className="event-invite-phone">
-              <EventSection event={activeWeddingEvent} showParticles={false} />
-            </div>
-          </article>
-          <button
-            className="showcase-carousel-arrow next"
-            type="button"
-            onClick={showNextEvent}
-            aria-label="Show next event"
-          >
-            &rsaquo;
-          </button>
-        </div>
-        <div className="showcase-carousel-dots" aria-label="Event preview selector">
-          {eventExamples.map((event, index) => (
-            <button
-              key={event.label}
-              type="button"
-              className={index === activeEventIndex ? 'active' : ''}
-              onClick={() => setActiveEventIndex(index)}
-              aria-label={`Show ${event.label}`}
-              aria-current={index === activeEventIndex ? 'true' : undefined}
-            />
-          ))}
-        </div>
-      </section>
-
-      <section className="marketing-section closing-preview-section">
-        <div className="marketing-section-heading">
-          <p className="marketing-eyebrow">Closing Gallery</p>
-          <h2>End with a graceful thank-you moment.</h2>
-          <p>Keep the final note text-first, with optional couple photos inside the closing section.</p>
-        </div>
-        <div className="closing-gallery-preview">
-          <div className="closing-gallery-copy">
-            <span>Final thank-you section</span>
-            <h3>Designed as the final screen guests remember.</h3>
-            <p>
-              The final section keeps the same builder structure, with optional couple photos shown inside the section.
-            </p>
-          </div>
-          <div className="closing-gallery-phone" aria-label="Closing Gallery preview">
-            <div className="closing-gallery-phone-inner">
-              <p className="closing-script-line">With love</p>
-              <h3>Looking forward to celebrating our important days with you.</h3>
-              <div className="closing-circle-carousel">
-                <ShowcaseImage
-                  src="/assets/closing-gallery/preset-photos/closing-photo-preset-01.png"
-                  alt="Closing Gallery couple photo"
-                />
-              </div>
-              <div className="closing-dots" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-              </div>
-              <p className="closing-couple-name">Aarav & Meera</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="marketing-section function-showcase">
-        <div className="marketing-section-heading">
-          <p className="marketing-eyebrow">Wedding Functions</p>
-          <h2>Designed for every wedding function.</h2>
-          <p>
-            Whether it is one ceremony or a full wedding week, your invite can show the right events to the right guests.
-          </p>
-        </div>
-        <div className="function-chip-grid">
-          {functionNames.map((name) => <span key={name}>{name}</span>)}
-        </div>
-      </section>
-
-      </details>
 
       <section className="marketing-section dashboard-showcase" id="dashboard-showcase">
         <div className="marketing-section-heading">
@@ -697,7 +386,6 @@ export default function MarketingHome() {
         <p>Premium mobile-first wedding websites for Indian celebrations, cinematic openings, RSVP, and closing galleries.</p>
         <nav aria-label="Footer">
           <a href="#openings">Openings</a>
-          <a href="#sections">Sections</a>
           <a href="#pricing">Pricing</a>
           <a href={eventGuidePath}>Invite families to different events</a>
           <a href={rsvpGuidePath}>Track RSVPs by event</a>

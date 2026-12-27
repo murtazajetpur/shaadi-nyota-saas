@@ -1,8 +1,14 @@
-.growth-guide { max-width: 48rem; margin: 0 auto; padding: clamp(1rem, 5vw, 3rem); color: #493033; line-height: 1.6; overflow-wrap: anywhere; }
-.growth-guide h1 { font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1.1; }
-.growth-guide h2 { margin-top: 1.75rem; }
+.growth-guide-page { height: 100%; overflow-y: auto; }
+.growth-guide { max-width: 48rem; margin: 0 auto; padding: clamp(1.25rem, 5vw, 3rem); color: #493033; line-height: 1.65; overflow-wrap: anywhere; }
+.growth-guide nav { margin-bottom: 1.5rem; }
+.growth-guide h1 { font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1.1; font-weight: 700; }
+.growth-guide h2 { margin: 1.8rem 0 .45rem; }
+.growth-guide h3 { margin: 1.1rem 0 .25rem; }
+.growth-guide p, .growth-guide ol { margin: .65rem 0; }
+.growth-guide ol { padding-inline-start: 1.4rem; }
+.growth-guide li + li { margin-top: .35rem; }
 .growth-guide a { color: #702e46; text-underline-offset: .2em; }
-.growth-guide table { width: 100%; border-collapse: collapse; font-size: clamp(.8rem, 2.7vw, 1rem); }
+.growth-guide table { width: 100%; margin: .9rem 0; border-collapse: collapse; font-size: clamp(.8rem, 2.7vw, 1rem); }
 .growth-guide th, .growth-guide td { text-align: left; border-bottom: 1px solid #decac3; padding: .45rem .25rem; }
 .growth-guide-date { font-size: .9rem; }
-.growth-guide a.growth-guide-cta { display: inline-block; background: #60333e; color: white; padding: .55rem .8rem; border-radius: .3rem; }
+.growth-guide a.growth-guide-cta { display: inline-block; margin-top: .5rem; background: #60333e; color: white; padding: .55rem .8rem; border-radius: .3rem; }

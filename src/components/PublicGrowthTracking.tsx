@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { activateGrowthPage, readGrowthConsent, setGrowthConsent, syncGrowthConsent, trackGrowth, type GrowthCategory } from '../lib/growthTracking';
 import { catalogueDemo } from '../lib/publicGrowthPages';
 import './PublicGrowthTracking.css';
 
-export default function PublicGrowthTracking({ path, title, category = 'home', target }: {
-  path: string; title: string; category?: GrowthCategory; target?: HTMLElement | null;
+export default function PublicGrowthTracking({ path, title, category = 'home' }: {
+  path: string; title: string; category?: GrowthCategory;
 }) {
-  const [consent, setConsent] = useState<ReturnType<typeof readGrowthConsent>>(null);
-  const [preferences, setPreferences] = useState(false);
-  const enabled = import.meta.env.PROD && import.meta.env.VITE_GROWTH_PRODUCTION === 'true';
+  const [consent, setConsent] = useState<ReturnType<typeof readGrowthConsent> | undefined>(undefined);
+  const [manageChoice, setManageChoice] = useState(false);
+  const enabled = import.meta.env.DEV || (import.meta.env.PROD && import.meta.env.VITE_GROWTH_PRODUCTION === 'true');
   useEffect(() => {
     if (!enabled) return;
     const page = { path, title, category };
-    queueMicrotask(() => setConsent(readGrowthConsent()));
+    queueMicrotask(() => {
+      setConsent(readGrowthConsent());
+      setManageChoice(new URLSearchParams(location.search).get('cookies') === 'manage');
+    });
     activateGrowthPage(page);
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -53,19 +55,27 @@ export default function PublicGrowthTracking({ path, title, category = 'home', t
       document.removeEventListener('click', click);
     };
   }, [enabled, path, title, category]);
-  if (!enabled || target === null) return null;
+  if (!enabled || consent === undefined || (consent !== null && !manageChoice)) return null;
+
   const choose = (value: 'granted' | 'denied') => {
     setGrowthConsent(value);
     setConsent(value);
-    setPreferences(false);
+    if (manageChoice) {
+      const url = new URL(location.href);
+      url.searchParams.delete('cookies');
+      history.replaceState(history.state, '', url);
+      setManageChoice(false);
+    }
     if (value === 'granted') activateGrowthPage({ path, title, category });
   };
-  const controls = consent === null || preferences ? (
-    <aside className="growth-consent" aria-label="Analytics preferences">
-      <p>Allow optional analytics to help us improve Shaadi Nyota. <a href="/privacy-policy">Privacy policy</a></p>
-      <div><button type="button" onClick={() => choose('denied')}>Decline</button>
-        <button type="button" onClick={() => choose('granted')}>Allow analytics</button></div>
+
+  return (
+    <aside className={category === 'demo' ? 'growth-cookie-banner growth-cookie-banner--demo' : 'growth-cookie-banner'} aria-label="Cookie choices">
+      <p>We use optional cookies to measure website visits. <a href="/privacy-policy#analytics-heading">Privacy policy</a></p>
+      <div className="growth-cookie-actions">
+        <button type="button" onClick={() => choose('denied')}>Reject optional cookies</button>
+        <button type="button" onClick={() => choose('granted')}>Accept cookies</button>
+      </div>
     </aside>
-  ) : <div className="growth-preferences"><button type="button" onClick={() => setPreferences(true)}>Analytics preferences</button></div>;
-  return target ? createPortal(controls, target) : controls;
+  );
 }

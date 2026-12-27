@@ -1,7 +1,37 @@
-.growth-consent, .growth-preferences { margin: 0 auto; max-width: 42rem; padding: .75rem 1rem; color: #493033; background: #fffaf6; font: 1rem/1.5 system-ui, sans-serif; }
-.growth-consent p { margin: 0 0 .5rem; }
-.growth-consent button, .growth-preferences button { font: inherit; margin: .2rem .6rem .2rem 0; padding: .35rem .75rem; color: inherit; background: white; border: 1px solid #8f7473; border-radius: .3rem; cursor: pointer; }
-.growth-demo-actions { padding: 1rem; background: #fffaf6; color: #493033; font: 1rem/1.5 system-ui, sans-serif; }
-.growth-demo-actions a, .growth-demo-actions button { display: inline-block; font: inherit; padding: .45rem .55rem; margin: .2rem; color: inherit; background: white; border: 1px solid #8f7473; border-radius: .3rem; }
-.growth-demo-actions a:focus-visible, .growth-demo-actions button:focus-visible, .growth-consent button:focus-visible { outline: 2px solid #60333e; outline-offset: 2px; }
-.growth-demo-actions button[aria-pressed="true"] { background: #60333e; color: white; }
+.growth-cookie-banner {
+  position: fixed;
+  z-index: 10000;
+  inset-inline-end: max(.75rem, env(safe-area-inset-right, 0px));
+  bottom: max(.75rem, env(safe-area-inset-bottom, 0px));
+  width: min(23rem, calc(100% - 1.5rem));
+  padding: .7rem .8rem;
+  border: 1px solid #603744;
+  border-radius: .6rem;
+  background: #512b39;
+  color: #fff8f2;
+  box-shadow: 0 6px 24px #25121b4d;
+  font: .85rem/1.45 system-ui, sans-serif;
+}
+.growth-cookie-banner a { color: inherit; text-decoration: underline; }
+.growth-cookie-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .45rem; }
+.growth-cookie-actions button {
+  min-height: 40px;
+  flex: 1 1 auto;
+  padding: .4rem .6rem;
+  border: 1px solid #f7e7e3;
+  border-radius: .35rem;
+  background: #fff8f2;
+  color: #512b39;
+  font: 600 .82rem/1.25 system-ui, sans-serif;
+  cursor: pointer;
+}
+.growth-cookie-actions button:hover { background: #f5e3e6; }
+.growth-cookie-actions button:focus-visible { outline: 2px solid #fff8f2; outline-offset: 2px; }
+.growth-cookie-banner--demo {
+  display: none;
+  bottom: calc(max(4.25rem, 4dvh + 4.25rem) + env(safe-area-inset-bottom, 0px));
+}
+.app-container.catalogue-demo-frame ~ .growth-cookie-banner--demo { display: block; }
+@media (max-width: 600px) {
+  .growth-cookie-banner--demo { bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px)); }
+}

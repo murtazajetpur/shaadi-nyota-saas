@@ -59,3 +59,11 @@
     font-size: 0.66rem;
   }
 }
+
+/* Catalogue previews reserve the lower corner for the opening's Skip button. */
+.demo-watermark-top .demo-watermark-badge {
+  top: max(.75rem, env(safe-area-inset-top));
+  left: max(.75rem, env(safe-area-inset-left));
+  right: auto;
+  bottom: auto;
+}

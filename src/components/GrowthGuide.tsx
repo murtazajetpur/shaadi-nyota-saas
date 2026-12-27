@@ -54,7 +54,7 @@ export default function GrowthGuide({ path, heading }: { path: string; heading: 
       <h1>{heading}</h1>
       <p className="growth-guide-date">Updated <time dateTime="2026-12-27">27 December 2026</time></p>
       {path === eventGuidePath ? <EventGuide /> : <RsvpGuide />}
-      <p><a className="growth-guide-cta" href="/templates/classic-envelope">Compare two family invites</a></p>
+      <p><a className="growth-guide-cta" href="/templates/classic-envelope">View invitation demo</a></p>
     </article>
   </main>;
 }

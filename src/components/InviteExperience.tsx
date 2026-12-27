@@ -27,7 +27,6 @@ interface InviteExperienceProps {
   demoPreviewMode?: boolean;
   openInvitation?: PublicOpenInvitation;
   demoActions?: ReactNode;
-  demoClosing?: ReactNode;
   onDemoReveal?: () => void;
 }
 
@@ -49,7 +48,6 @@ function ClassicInviteExperience({
   forceSectionsVisible = false,
   demoPreviewMode = false,
   demoActions,
-  demoClosing,
   onDemoReveal,
   openInvitation,
   eventsToShow,
@@ -151,7 +149,6 @@ function ClassicInviteExperience({
           {hasGuestRsvp && <a href="#invitation-rsvp">{demoActions ? 'Try RSVP · Pro demo' : 'RSVP'}</a>}
         </nav>
       ))}
-      {heroDone && demoActions}
 
       {sectionsMounted && (
         <WeddingSectionRenderer
@@ -167,7 +164,6 @@ function ClassicInviteExperience({
           previewOnlyRsvp={previewOnlyRsvp}
         />
       )}
-      {heroDone && demoClosing}
     </div>
   );
 
@@ -175,7 +171,7 @@ function ClassicInviteExperience({
     return (
       <>
         {inviteCanvas}
-        {demoPreviewMode && <DemoWatermarkOverlay />}
+        {demoPreviewMode && <DemoWatermarkOverlay topCorner={Boolean(demoActions)} />}
       </>
     );
   }
@@ -184,8 +180,11 @@ function ClassicInviteExperience({
     <>
       <div className="desktop-bg-blur" />
       <div className="desktop-vignette" />
-      <div className="app-container">{inviteCanvas}</div>
-      {demoPreviewMode && <DemoWatermarkOverlay />}
+      <div className={heroDone && demoActions ? 'app-container catalogue-demo-frame' : 'app-container'}>
+        {inviteCanvas}
+        {heroDone && demoActions}
+      </div>
+      {demoPreviewMode && <DemoWatermarkOverlay topCorner={Boolean(demoActions)} />}
     </>
   );
 }
@@ -206,7 +205,6 @@ export default function InviteExperience({
   forceEventsVisible = false,
   demoPreviewMode = false,
   demoActions,
-  demoClosing,
   onDemoReveal,
   openInvitation,
 }: InviteExperienceProps) {
@@ -243,7 +241,6 @@ export default function InviteExperience({
       forceSectionsVisible={forceSectionsVisible}
       demoPreviewMode={demoPreviewMode}
       demoActions={demoActions}
-      demoClosing={demoClosing}
       onDemoReveal={onDemoReveal}
       openInvitation={openInvitation}
       eventsToShow={eventsToShow}

@@ -16,7 +16,7 @@ export const rsvpGuidePath = '/guides/track-wedding-rsvp-by-event';
 export const guidePages = [
   { path: eventGuidePath, heading: 'Can I invite different families to different wedding functions?',
     title: 'Invite Different Families to Wedding Events | Shaadi Nyota',
-    description: 'Assign functions to each household, check personalised links and compare two fictional family schedules before sharing on WhatsApp.' },
+    description: 'Assign functions to each household, check personalised links and see a fictional family schedule before sharing on WhatsApp.' },
   { path: rsvpGuidePath, heading: 'How do we count wedding and reception guests separately?',
     title: 'Track Wedding RSVPs by Event | Shaadi Nyota',
     description: 'Count invited seats, confirmed guests and pending replies for each wedding function with a practical example.' },
