@@ -13,12 +13,12 @@ export default defineConfig({
         const requested = new URL(request.url ?? '/', 'http://localhost').searchParams.get('currency');
         response.setHeader('Content-Type', 'application/json');
         response.setHeader('Cache-Control', 'no-store');
-        if (!requested || !Object.hasOwn(marketPrices, requested)) {
+        if (requested != null && requested !== 'INR' && requested !== 'USD') {
           response.statusCode = 503;
           response.end(JSON.stringify({ error: 'Select a currency for the local preview.' }));
           return;
         }
-        const currency = requested as keyof typeof marketPrices;
+        const currency = requested === 'INR' ? 'INR' : 'USD';
         response.end(JSON.stringify({ currency, amounts: marketPrices[currency] }));
       });
     },

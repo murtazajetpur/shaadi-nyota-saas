@@ -1,26 +1,26 @@
 import marketPrices from '../src/data/paddleMarketPrices.json' with { type: 'json' };
 
-const eurozone = new Set([
-  'AT', 'BE', 'BG', 'CY', 'DE', 'EE', 'ES', 'FI', 'FR', 'GR',
-  'HR', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PT', 'SI', 'SK',
-]);
-const internationalCurrencies = ['USD', 'GBP', 'EUR'];
-
 export function currencyForCountry(country) {
-  if (country === 'IN') return 'INR';
-  if (country === 'GB') return 'GBP';
-  return eurozone.has(country) ? 'EUR' : 'USD';
+  return country === 'IN' ? 'INR' : 'USD';
 }
 
 export function internationalPaddlePrices(env, indiaPrices) {
   if (env.PADDLE_LIVE_INTERNATIONAL_ENABLED !== 'true') return null;
-  const catalog = Object.fromEntries(internationalCurrencies.map(currency => [currency, {
-    basic: env[`PADDLE_LIVE_${currency}_BASIC_PRICE_ID`],
-    rsvp: env[`PADDLE_LIVE_${currency}_PRO_PRICE_ID`],
-    upgrade: env[`PADDLE_LIVE_${currency}_UPGRADE_PRICE_ID`],
-  }]));
-  const ids = [...Object.values(indiaPrices), ...Object.values(catalog).flatMap(Object.values)];
-  return ids.every(id => /^pri_[a-z0-9]{26}$/.test(id ?? '')) && new Set(ids).size === ids.length ? catalog : null;
+  const readPriceId = (currency, plan) => env[`PADDLE_LIVE_${currency}_${plan}_PRICE_ID`];
+  const usd = { basic: readPriceId('USD', 'BASIC'), rsvp: readPriceId('USD', 'PRO'), upgrade: readPriceId('USD', 'UPGRADE') };
+  const ids = [...Object.values(indiaPrices), ...Object.values(usd)];
+  const validId = id => /^pri_[a-z0-9]{26}$/.test(id ?? '');
+  if (!ids.every(validId) || new Set(ids).size !== ids.length) return null;
+  const catalog = { USD: usd };
+  // Keep known historical upgrade prices usable without requiring them for new sales.
+  for (const currency of ['GBP', 'EUR']) {
+    const upgrade = readPriceId(currency, 'UPGRADE');
+    if (validId(upgrade) && !ids.includes(upgrade)) {
+      catalog[currency] = { upgrade };
+      ids.push(upgrade);
+    }
+  }
+  return catalog;
 }
 
 export function indiaPaddlePrices(env) {

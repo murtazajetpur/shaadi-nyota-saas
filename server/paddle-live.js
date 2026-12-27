@@ -481,6 +481,10 @@ export function makeLiveCheckoutHandler({
             return json({ error: 'The original payment needs review before an upgrade.' }, 409);
           }
           const previous = kind === 'purchase' ? purchase : upgrade;
+          if (kind === 'upgrade' && !paymentConfig.prices?.upgrade
+            && !(previous && currentStates.includes(previous.state))) {
+            return json({ error: 'Contact support to upgrade in the currency of your original payment.' }, 409);
+          }
           if (!isEligible(access.wedding, kind) && !(body.restartTransactionId && previous?.state === 'completed')) return json({ error: 'This wedding is no longer eligible for checkout.' }, 409);
           if (kind === 'purchase' && canLocalize && previous?.state === 'open'
             && previous.currency_code !== market.currency && !body.restartTransactionId) {

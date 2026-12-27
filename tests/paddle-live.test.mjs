@@ -38,13 +38,13 @@ const price = (priceId, amount, currency = 'INR') => ({
   unit_price: { currency_code: currency, amount: String(amount) }, unit_price_overrides: [], quantity: { minimum:1, maximum:1 },
 });
 
-test('international checkout selects India, the UK, the eurozone or USD fallback', () => {
-  const markets = { IN:'INR', GB:'GBP', US:'USD', DE:'EUR', IE:'EUR', CH:'USD', AE:'USD', JP:'USD' };
+test('international checkout selects INR for India and USD everywhere else', () => {
+  const markets = { IN:'INR', GB:'USD', US:'USD', DE:'USD', IE:'USD', CH:'USD', AE:'USD', JP:'USD' };
   for (const [country,currency] of Object.entries(markets)) assert.equal(currencyForCountry(country),currency);
   assert.equal(currencyForCountry(null),'USD');
   const oldLink = 'https://test.invalid/api/paddle-market?billingCountry=IN';
   assert.equal(marketForRequest(new Request(oldLink), true).currency, 'USD');
-  assert.equal(marketForRequest(new Request(oldLink, { headers: { 'x-vercel-ip-country': 'GB' } }), true).currency, 'GBP');
+  assert.equal(marketForRequest(new Request(oldLink, { headers: { 'x-vercel-ip-country': 'GB' } }), true).currency, 'USD');
   assert.equal(readLiveCheckoutConfig({...env,PADDLE_LIVE_INTERNATIONAL_ENABLED:'true'}).internationalPrices,null);
 });
 
@@ -693,12 +693,10 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     assert.equal((await ledger.list(basic.id)).find(row => row.purpose === 'purchase').catalog_amount, 100000);
     const internationalEnv = {...env, PADDLE_LIVE_PUBLIC_ENABLED:'true',PADDLE_LIVE_INTERNATIONAL_ENABLED:'true',
       PADDLE_LIVE_PROMO_CODE:'SHAADI2000',PADDLE_LIVE_PROMO_DISCOUNT_ID:id('dsc_')};
-    for (const currency of ['USD','GBP','EUR']) {
-      for (const [label,choice] of [['BASIC','basic'],['PRO','rsvp'],['UPGRADE','upgrade']]) {
-        const priceId = id('pri_');
-        internationalEnv[`PADDLE_LIVE_${currency}_${label}_PRICE_ID`] = priceId;
-        catalog.set(priceId,price(priceId,marketPrices[currency][choice],currency));
-      }
+    for (const [label,choice] of [['BASIC','basic'],['PRO','rsvp'],['UPGRADE','upgrade']]) {
+      const priceId = id('pri_');
+      internationalEnv[`PADDLE_LIVE_USD_${label}_PRICE_ID`] = priceId;
+      catalog.set(priceId,price(priceId,marketPrices.USD[choice],'USD'));
     }
     Object.assign(config,readLiveCheckoutConfig(internationalEnv),{weddingIds:config.weddingIds});
     const domesticAfterMigration = await createWedding('basic','draft','unpaid',false);
@@ -711,26 +709,27 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     const reprice = await createWedding('basic','draft','unpaid',false);
     const chooseUk = await request(reprice.id,reprice.owner,undefined,undefined,undefined,undefined,'GB',undefined,'IN');
     const ukQuote = await chooseUk.json();
-    assert.equal(ukQuote.quote.currency,'GBP');
+    assert.equal(ukQuote.quote.currency,'USD');
     assert.equal(ukQuote.purchase.amount,1900);
     const chooseFrance = await request(reprice.id,reprice.owner,undefined,undefined,undefined,undefined,'FR');
     const franceQuote = await chooseFrance.json();
-    assert.equal(franceQuote.quote.currency,'EUR');
+    assert.equal(franceQuote.quote.currency,'USD');
     assert.equal(franceQuote.purchase.amount,1900);
     assert.equal((await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'FR','GBP',undefined,1900)).status,409);
-    assert.equal((await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'FR','EUR',undefined,1000)).status,409);
+    assert.equal((await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'FR','USD',undefined,1000)).status,409);
     assert.equal((await ledger.list(reprice.id)).length,0);
-    const acceptFrance = await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'FR','EUR',undefined,1900);
+    const acceptFrance = await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'FR','USD',undefined,1900);
     assert.equal(acceptFrance.status,200);
     const acceptedQuote = await acceptFrance.json();
-    assert.equal(mockTransactions.get(acceptedQuote.purchase.transactionId).currency_code,'EUR');
-    const moved = await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'GB','EUR');
+    assert.equal(mockTransactions.get(acceptedQuote.purchase.transactionId).currency_code,'USD');
+    const moved = await request(reprice.id,reprice.owner,'purchase',undefined,undefined,undefined,'IN','USD');
     assert.equal(moved.status,409);
     assert.equal((await moved.json()).code,'quote_changed');
-    const closed = await request(reprice.id,reprice.owner,'purchase',undefined,acceptedQuote.purchase.transactionId,undefined,'GB','EUR');
+    const closed = await request(reprice.id,reprice.owner,'purchase',undefined,acceptedQuote.purchase.transactionId,undefined,'IN','USD');
     assert.equal(closed.status,200);
-    assert.equal((await closed.json()).purchase.currency,'GBP');
-    for (const [country,currency] of [['US','USD'],['GB','GBP'],['FR','EUR'],['AE','USD']]) {
+    assert.equal((await closed.json()).purchase.currency,'INR');
+    for (const country of ['US','GB','FR','AE']) {
+      const currency = 'USD';
       const proBuyer = await createWedding('rsvp','draft','unpaid',false);
       const proResponse = await request(proBuyer.id,proBuyer.owner,'purchase','SHAADI2000',undefined,'apply_discount',country,currency);
       assert.equal(proResponse.status,200);
@@ -771,7 +770,7 @@ test('private payment ledger and signed live payment flow fulfill only the reser
     config.usdCardTest = readLiveCheckoutConfig({...internationalEnv,
       PADDLE_LIVE_USD_TEST_WEDDING_ID:usdPilot.id,PADDLE_LIVE_USD_TEST_DISCOUNT_ID:usdTestId}).usdCardTest;
     assert.equal((await request(unrelatedUsdWedding.id,unrelatedUsdWedding.owner,'purchase','USDTEST70',undefined,'apply_discount','AE','USD')).status,400);
-    assert.equal((await request(usdPilot.id,usdPilot.owner,'purchase','USDTEST70',undefined,'apply_discount','GB','GBP')).status,400);
+    assert.equal((await request(usdPilot.id,usdPilot.owner,'purchase','USDTEST70',undefined,'apply_discount','GB','GBP')).status,409);
     assert.equal((await request(usdPilot.id,usdPilot.owner,'purchase','USDTEST70',undefined,'apply_discount','IN','INR')).status,400);
     const usdPilotApply = await request(usdPilot.id,usdPilot.owner,'purchase','USDTEST70',undefined,'apply_discount','AE','USD');
     assert.equal(usdPilotApply.status,200);

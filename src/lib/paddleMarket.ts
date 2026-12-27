@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-const locales = { INR: 'en-IN', USD: 'en-US', GBP: 'en-GB', EUR: 'en-IE' };
+const locales = { INR: 'en-IN', USD: 'en-GB', GBP: 'en-GB', EUR: 'en-IE' };
 export type PaddleCurrency = keyof typeof locales;
 export type MarketQuote = { currency: PaddleCurrency; amounts: Record<'basic' | 'rsvp' | 'upgrade', number> };
 
