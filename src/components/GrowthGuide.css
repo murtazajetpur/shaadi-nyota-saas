@@ -1,0 +1,8 @@
+.growth-guide { max-width: 48rem; margin: 0 auto; padding: clamp(1rem, 5vw, 3rem); color: #493033; line-height: 1.6; overflow-wrap: anywhere; }
+.growth-guide h1 { font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1.1; }
+.growth-guide h2 { margin-top: 1.75rem; }
+.growth-guide a { color: #702e46; text-underline-offset: .2em; }
+.growth-guide table { width: 100%; border-collapse: collapse; font-size: clamp(.8rem, 2.7vw, 1rem); }
+.growth-guide th, .growth-guide td { text-align: left; border-bottom: 1px solid #decac3; padding: .45rem .25rem; }
+.growth-guide-date { font-size: .9rem; }
+.growth-guide a.growth-guide-cta { display: inline-block; background: #60333e; color: white; padding: .55rem .8rem; border-radius: .3rem; }

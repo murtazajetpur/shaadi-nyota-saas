@@ -1,6 +1,6 @@
 import { formatRegionalPrice, usePaddleMarket } from '../lib/paddleMarket';
 import MarketPriceStatus from './MarketPriceStatus';
-import { homeMetadata } from '../lib/publicGrowthPages';
+import { eventGuidePath, homeMetadata, rsvpGuidePath } from '../lib/publicGrowthPages';
 import { useEffect, useState } from 'react';
 import './MarketingHome.css';
 import { getOptimizedAssetPath } from '../data/assetRegistry';
@@ -699,6 +699,8 @@ export default function MarketingHome() {
           <a href="#openings">Openings</a>
           <a href="#sections">Sections</a>
           <a href="#pricing">Pricing</a>
+          <a href={eventGuidePath}>Invite families to different events</a>
+          <a href={rsvpGuidePath}>Track RSVPs by event</a>
           <a href="/login">Login</a>
           <a href="/terms">Terms and Conditions</a>
           <a href="/refund-policy">Refund Policy</a>

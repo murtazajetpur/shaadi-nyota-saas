@@ -671,6 +671,7 @@ export default function Admin({ authNotice }: { authNotice?: string }) {
                         {authNotice && <p className="admin-auth-notice" role="status">{authNotice}</p>}
                     </div>
                     <div className="admin-header-actions">
+                        {isConfigured && <a href="/admin/acquisition">Acquisition reports</a>}
                         <span role="status">{isLoadingWeddings ? 'Loading…' : saveStatus === 'Loaded from Supabase' ? '' : saveStatus}</span>
                         <button type="button" onClick={refreshData} disabled={isLoadingWeddings}>
                             <RefreshCw size={15} aria-hidden="true" /> Refresh

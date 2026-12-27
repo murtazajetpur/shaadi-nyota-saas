@@ -56,6 +56,7 @@ const MarketingEnvelopePreview = lazy(() => import('./components/MarketingEnvelo
 const WeddingDesignPreviews = lazy(() => import('./components/WeddingDesignPreviews'));
 
 const CatalogueDemo = lazy(() => import('./components/CatalogueDemo'));
+const GrowthReportsPage = lazy(() => import('./components/GrowthReportsPage'));
 type PublicInviteStatusType = 'not-found' | 'not-live' | 'unavailable';
 
 function NotFound({
@@ -728,6 +729,9 @@ function AppRoutes() {
     }
     if (secondSegment === 'whatsapp-pilot' && session?.access_token) {
       return <WhatsAppPilotPage key={user.id} accessToken={session.access_token} />;
+    }
+    if (secondSegment === 'acquisition' && session?.access_token) {
+      return <GrowthReportsPage token={session.access_token} />;
     }
     if (secondSegment === 'weddings') {
       const weddingId = pathParts[2];

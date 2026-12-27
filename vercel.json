@@ -11,6 +11,14 @@
             "destination": "/api/robots"
         },
         {
+            "source": "/guides/invite-different-families-to-wedding-events",
+            "destination": "/guides/invite-different-families-to-wedding-events.html"
+        },
+        {
+            "source": "/guides/track-wedding-rsvp-by-event",
+            "destination": "/guides/track-wedding-rsvp-by-event.html"
+        },
+        {
             "source": "/guides/:rest+",
             "destination": "/api/guide-not-found"
         },

@@ -36,6 +36,7 @@ import { createAuthenticatedDataClient } from '../lib/supabaseClient';
 import { updateWeddingPaymentStatus, validateWeddingSlug } from '../lib/weddingOnboarding';
 import { useLivePaddlePayment, type WeddingControls } from '../lib/paddleLive';
 import PaddleLivePayment from './PaddleLivePayment';
+import GrowthDiscovery from './GrowthDiscovery';
 import PaymentProgress from './PaymentProgress';
 import {
     createSupabaseEvent,
@@ -4382,6 +4383,9 @@ export default function Dashboard({
                                 </button>
                             )}
                         </section>
+                        {import.meta.env.VITE_GROWTH_PRODUCTION === 'true' && !isAdminMode && supabaseWeddingId && dashboardAccessToken && (
+                            <GrowthDiscovery wedding={supabaseWeddingId} token={dashboardAccessToken} />
+                        )}
                         <details id="workspace-billing" className="workspace-fold" open={websiteActivationState === 'unpaid' || undefined}>
                             <summary>Plan & billing <span>{getPackageDisplayLabel(weddingData.wedding.packageType)} · {paymentStatusLabels[weddingData.wedding.paymentStatus]}</span></summary>
                             {paddle.activeMessage && <PaymentProgress className="dashboard-note">{paddle.activeMessage}</PaymentProgress>}
