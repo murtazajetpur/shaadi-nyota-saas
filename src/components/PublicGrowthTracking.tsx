@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { activateGrowthPage, readGrowthConsent, setGrowthConsent, syncGrowthConsent, trackGrowth, type GrowthCategory } from '../lib/growthTracking';
+import { activateGrowthPage, canSendGrowthGa, demoNavigationBudgetMs, readGrowthConsent, setGrowthConsent, syncGrowthConsent, trackGrowth, type GrowthCategory } from '../lib/growthTracking';
 import { catalogueDemo } from '../lib/publicGrowthPages';
 import './PublicGrowthTracking.css';
 
@@ -17,8 +17,10 @@ export default function PublicGrowthTracking({ path, title, category = 'home' }:
       setManageChoice(new URLSearchParams(location.search).get('cookies') === 'manage');
     });
     activateGrowthPage(page);
+    let navigationPending = false;
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) {
+        navigationPending = false;
         syncGrowthConsent();
         setConsent(readGrowthConsent());
         activateGrowthPage(page, true);
@@ -39,9 +41,38 @@ export default function PublicGrowthTracking({ path, title, category = 'home' }:
         const plan = target.searchParams.get('plan') ?? undefined;
         const style = target.searchParams.get('theme') ?? catalogueDemo(path)?.theme;
         const placement = anchor.dataset.placement ?? (category === 'demo' ? 'demo' : category);
-        trackGrowth('create_click', { plan, style, placement });
-        if (plan) trackGrowth('plan_select', { plan, style, placement });
-        if (style) trackGrowth('use_style', { plan, style, placement });
+        const events = ['create_click', ...(plan ? ['plan_select'] as const : []), ...(style ? ['use_style'] as const : [])] as const;
+        const dimensions = { plan, style, placement };
+        const canWaitForTag = category === 'demo' && style && canSendGrowthGa() && event.button === 0
+          && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
+          && (!anchor.target || anchor.target === '_self') && !anchor.hasAttribute('download');
+        if (!canWaitForTag) {
+          events.forEach(name => trackGrowth(name, dimensions));
+          return;
+        }
+
+        event.preventDefault();
+        if (navigationPending) return;
+        navigationPending = true;
+        let outstanding = events.length;
+        let navigated = false;
+        const navigate = () => {
+          if (navigated) return;
+          navigated = true;
+          window.clearTimeout(timer);
+          window.location.assign(target.href);
+        };
+        // Let Analytics hand off the click batch, with a hard cap for slow or blocked tags.
+        const timer = window.setTimeout(navigate, demoNavigationBudgetMs());
+        events.forEach(name => {
+          let acknowledged = false;
+          trackGrowth(name, dimensions, () => {
+            if (acknowledged) return;
+            acknowledged = true;
+            outstanding -= 1;
+            if (outstanding === 0) navigate();
+          });
+        });
       } else if (target.hostname === 'wa.me') {
         trackGrowth('support_click');
       }

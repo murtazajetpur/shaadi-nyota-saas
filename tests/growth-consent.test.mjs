@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import * as publicPages from '../src/lib/publicGrowthPages.ts';
+import growthCampaigns from '../src/data/growthCampaigns.json' with { type: 'json' };
 
 const source = await readFile(new URL('../src/lib/growthTracking.ts', import.meta.url), 'utf8');
 const code = ts.transpileModule(source.replaceAll('import.meta.env', 'testEnv'), {
@@ -28,7 +29,7 @@ function harness({
   const exports = {};
   runInNewContext(code, {
     exports, window, location, URL, URLSearchParams,
-    require: () => publicPages,
+    require: name => name.endsWith('.json') ? { default: growthCampaigns } : publicPages,
     crypto: { randomUUID },
     testEnv: { PROD: true, VITE_GROWTH_PRODUCTION: 'true', VITE_GA4_MANUAL_EVENTS_READY: ready, VITE_GA4_MEASUREMENT_ID: 'G-9HDEC69BWC' },
     document: {
@@ -110,6 +111,9 @@ test('campaign and referrer evidence use allowlisted source, medium and context'
     [{search:'',referrer:'https://www.google.co.uk/search?q=private-token'},'google','organic','https://www.google.com/'],
     [{search:'',referrer:'https://chat.openai.com/private-token'},'chatgpt','referral','https://chatgpt.com/'],
     [{search:'?utm_source=claude&utm_medium=ai',referrer:'https://claude.ai/private-token'},'claude','ai','https://claude.ai/'],
+    [{search:'?utm_source=CHATGPT.COM',referrer:''},'chatgpt','ai',publicPages.siteOrigin+'/'],
+    [{search:'?utm_source=CHAT.OPENAI.COM',referrer:''},'chatgpt','ai',publicPages.siteOrigin+'/'],
+    [{search:'?utm_source=CLAUDE.AI',referrer:''},'claude','ai',publicPages.siteOrigin+'/'],
     [{search:'?utm_source=other&utm_medium=referral',referrer:''},'other','referral',publicPages.siteOrigin+'/'],
     [{search:'?utm_source=private-token',referrer:'https://chatgpt.com.evil.test/private-token'},'direct',undefined,publicPages.siteOrigin+'/'],
     [{search:'',referrer:publicPages.siteOrigin+'/couple/invite/private-token'},'direct',undefined,publicPages.siteOrigin+'/'],
@@ -124,4 +128,17 @@ test('campaign and referrer evidence use allowlisted source, medium and context'
     assert.equal(config.page_title,publicPages.homeMetadata.title);
     assert.doesNotMatch(JSON.stringify([h.requests,h.window.dataLayer]),/private-token/);
   }
+});
+
+
+test('individual Instagram content stays in both the acquisition event and GA4 campaign', () => {
+  const h = harness({ search: '?utm_source=instagram&utm_medium=organic_social&utm_campaign=sn30&utm_content=r01&qa_marker=private-token', referrer: '' });
+  h.tracking.setGrowthConsent('granted');
+  h.tracking.activateGrowthPage({ path:'/', title:publicPages.homeMetadata.title, category:'home' });
+  const first=h.requests[0].body.first;
+  assert.deepEqual(first,{source:'instagram',medium:'organic_social',campaign:'sn30',content:'r01'});
+  const params=h.window.dataLayer.find(args=>args[1]==='page_view')[2];
+  assert.equal(params.campaign_content,'r01');
+  assert.equal(params.safe_content,'r01');
+  assert.doesNotMatch(JSON.stringify([h.requests,h.window.dataLayer]),/private-token/);
 });

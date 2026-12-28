@@ -1,4 +1,5 @@
 import { catalogueDemo, catalogueDemos, cleanPublicPath, guidePage, homeMetadata, siteOrigin } from './publicGrowthPages';
+import growthCampaigns from '../data/growthCampaigns.json';
 
 export type GrowthCategory = 'home' | 'guide' | 'demo';
 type PublicEvent = 'marketing_visit' | 'demo_open' | 'demo_reveal' | 'use_style' | 'create_click' | 'plan_select' | 'support_click';
@@ -53,14 +54,22 @@ export function setGrowthConsent(value: Exclude<Consent, null>) {
   syncGrowthConsent();
 }
 
-const sources = ['chatgpt', 'claude', 'google', 'instagram', 'direct', 'partner', 'other'];
+const { sources, sourceAliases, contentCodes } = growthCampaigns;
 const media = ['organic_social', 'organic', 'referral', 'ai', 'ai_search', 'social'];
-const contentCodes = ['bio', 'palace_story', 'scroll_story', 'envelope_story', 'story', 'reel', 'pinned', 'profile', 'guide', 'launch'];
 const defaultMedium: Record<string, string> = { instagram: 'organic_social', chatgpt: 'ai', claude: 'ai', google: 'organic' };
+function normalizedCampaignSource(value: unknown) {
+  if (typeof value !== 'string') return '';
+  const source = value.trim().toLowerCase();
+  const normalized = Object.hasOwn(sourceAliases, source) ? sourceAliases[source as keyof typeof sourceAliases] : source;
+  return sources.includes(normalized) ? normalized : '';
+}
+
 function safeEvidence(evidence?: Evidence): Evidence | undefined {
-  if (!evidence || !sources.includes(evidence.source)) return undefined;
+  if (!evidence) return undefined;
+  const source = normalizedCampaignSource(evidence.source);
+  if (!source) return undefined;
   return {
-    source: evidence.source,
+    source,
     medium: media.includes(evidence.medium ?? '') ? evidence.medium : undefined,
     campaign: evidence.campaign === 'sn30' ? evidence.campaign : undefined,
     content: contentCodes.includes(evidence.content ?? '') ? evidence.content : undefined,
@@ -102,10 +111,10 @@ function markSession(journey: Journey) {
 }
 function captureJourney() {
   const query = new URLSearchParams(location.search);
-  const source = query.get('utm_source')?.toLowerCase() ?? '';
+  const source = normalizedCampaignSource(query.get('utm_source') ?? '');
   const medium = query.get('utm_medium')?.toLowerCase() ?? '';
   const code = query.get('utm_content')?.toLowerCase() ?? '';
-  const tagged = sources.includes(source) && source !== 'direct';
+  const tagged = Boolean(source && source !== 'direct');
   const signal = referrerEvidence(document.referrer);
   const entry: Evidence = tagged ? {
     source,
@@ -131,10 +140,19 @@ function firstParty(data: object, token?: string) {
 
 let currentPage: { category: GrowthCategory; path: string; title: string } | undefined;
 let gaInitialized = false;
+let gaScriptLoaded = false;
 let measured = false;
 let acquired = false;
-function gaEvent(event: string, dimensions: Dimensions = {}) {
-  if (!gaReady || location.origin !== siteOrigin || readGrowthConsent() !== 'granted' || !currentPage) return;
+export function canSendGrowthGa() {
+  return gaReady && location.origin === siteOrigin && readGrowthConsent() === 'granted' && Boolean(currentPage && cleanPublicPath(location.pathname) === currentPage.path);
+}
+
+export function demoNavigationBudgetMs() {
+  return gaScriptLoaded ? 350 : 1200;
+}
+
+function gaEvent(event: string, dimensions: Dimensions = {}, onTagProcessed?: () => void) {
+  if (!canSendGrowthGa() || !currentPage) return;
   const browser = window as GoogleWindow;
   const tag = tagId as string;
   const signal = readJourney()?.latest;
@@ -163,6 +181,7 @@ function gaEvent(event: string, dimensions: Dimensions = {}) {
     script.async = true;
     script.src = 'https://www.googletagmanager.com/gtag/js?id=' + tag;
     script.referrerPolicy = 'no-referrer';
+    script.onload = () => { gaScriptLoaded = true; };
     document.head.append(script);
   }
   const { plan, style, placement } = dimensions;
@@ -175,6 +194,7 @@ function gaEvent(event: string, dimensions: Dimensions = {}) {
     ...(signal?.content ? { safe_content: signal.content } : {}),
     ...(signal?.source ? { safe_source: signal.source } : {}),
     ...(signal?.medium ? { safe_medium: signal.medium } : {}),
+    ...(onTagProcessed ? { event_callback: onTagProcessed, event_timeout: demoNavigationBudgetMs() } : {}),
   });
 }
 
@@ -204,12 +224,12 @@ export function activateGrowthPage(page: { category: GrowthCategory; path: strin
   }
 }
 
-export function trackGrowth(event: PublicEvent, dimensions: Dimensions = {}) {
+export function trackGrowth(event: PublicEvent, dimensions: Dimensions = {}, onTagProcessed?: () => void) {
   if (!production || !currentPage || cleanPublicPath(location.pathname) !== currentPage.path) return;
   const journey = readJourney();
   if (!journey) return;
   void firstParty({ event, journey: journey.id, session: markSession(journey), first: journey.first, latest: journey.latest, category: currentPage.category, ...dimensions });
-  if (event !== 'marketing_visit') gaEvent(event, dimensions);
+  if (event !== 'marketing_visit') gaEvent(event, dimensions, onTagProcessed);
 }
 
 export function recordGrowthMilestone(event: PrivateEvent, token?: string, wedding?: string, transaction?: string) {

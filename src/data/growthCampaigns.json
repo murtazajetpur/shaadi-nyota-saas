@@ -1,0 +1,33 @@
+{
+  "sources": [
+    "chatgpt",
+    "claude",
+    "google",
+    "instagram",
+    "direct",
+    "partner",
+    "other"
+  ],
+  "sourceAliases": {
+    "chatgpt.com": "chatgpt",
+    "chat.openai.com": "chatgpt",
+    "claude.ai": "claude"
+  },
+  "contentCodes": [
+    "bio",
+    "palace_story",
+    "scroll_story",
+    "envelope_story",
+    "story",
+    "reel",
+    "pinned",
+    "profile",
+    "guide",
+    "launch",
+    "r01",
+    "r02",
+    "c01",
+    "c02",
+    "s01"
+  ]
+}

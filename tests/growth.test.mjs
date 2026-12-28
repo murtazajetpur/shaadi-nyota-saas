@@ -1,3 +1,4 @@
+import growthCampaigns from '../src/data/growthCampaigns.json' with { type: 'json' };
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -71,21 +72,26 @@ test('growth ledger uses verified receipts, refunds, original currencies and own
       create function public.is_admin() returns boolean language sql stable as $$ select current_setting('test.admin',true)='yes' $$;
       create table shaadi_paddle_live.payments(transaction_id text primary key,wedding_id uuid,owner_id uuid,state text,paid_amount integer,zero_cost_test boolean,completed_at timestamptz,purpose text,original_plan text,currency_code text,discount_id text);
       create table shaadi_paddle_live.adjustments(adjustment_id text primary key,transaction_id text,action text,status text,total_minor integer,currency_code text,occurred_at timestamptz);`);
-    for(const name of ['add_growth_attribution.sql','add_growth_reports.sql']) {
+    for(const name of ['add_growth_attribution.sql','add_growth_reports.sql','add_growth_content_codes.sql']) {
       const sql=await migration(name);
       await db.query(sql);
       await db.query(sql);
     }
+    const approved = await db.query('select bool_and(shaadi_growth.is_approved_content_code(code)) approved from unnest($1::text[]) codes(code)', [growthCampaigns.contentCodes]);
+    assert.equal(approved.rows[0].approved, true);
     const alice=randomUUID(), other=randomUUID(), wedding=randomUUID(), internal=randomUUID(), rupee=randomUUID();
     const journey=randomUUID(), session=randomUUID();
     await db.query('insert into auth.users(id) values($1),($2)',[alice,other]);
     await db.query("insert into public.weddings(id,owner_id,slug,published_at,package_type) values($1,$2,'fixture-one',now(),'rsvp'),($3,$2,'fixture-test',null,'rsvp'),($4,$5,'fixture-inr',null,'basic')",[wedding,alice,internal,rupee,other]);
     await assert.rejects(db.query("insert into public.weddings(id,slug) values($1,'guides')",[randomUUID()]),{code:'22023'});
     const record=(payload,actor=null)=>db.query("select shaadi_growth.record_event($1,$2,$3,'USD') ok",[payload,actor,'a'.repeat(64)]);
-    const publicVisit={event:'marketing_visit',journey,session,category:'demo',first:{source:'instagram',campaign:'sn30',content:'palace_story'}};
+    const publicVisit={event:'marketing_visit',journey,session,category:'demo',first:{source:'instagram',campaign:'sn30',content:'r01'}};
     await record(publicVisit);
+    await assert.rejects(db.query("update shaadi_growth.journeys set latest_content='secret-value' where id=$1",[journey]),{code:'23514'});
+    assert.equal(normalizeGrowthEvent({...publicVisit, first:{source:'CHAT.OPENAI.COM',content:'c02'}}).first.source,'chatgpt');
+    assert.equal(normalizeGrowthEvent({...publicVisit, first:{source:'CLAUDE.AI',content:'s01'}}).first.content,'s01');
     // Returning from demo to homepage keeps the same buyer session.
-    await record({...publicVisit,category:'home',first:{source:'direct'},latest:{source:'chatgpt'}});
+    await record({...publicVisit,category:'home',first:{source:'direct'},latest:{source:'chatgpt',medium:'ai',campaign:'sn30',content:'c01'}});
     await record({...publicVisit,category:'home',first:{source:'direct'}});
     await record({...publicVisit,event:'demo_open'});
     await record({...publicVisit,event:'demo_open'});
@@ -95,6 +101,11 @@ test('growth ledger uses verified receipts, refunds, original currencies and own
     await record({event:'signup_complete',journey,session},alice);
     await record({event:'signup_complete',journey,session},alice);
     await record({event:'draft_saved',journey,session,wedding},alice);
+    await record({event:'draft_saved',journey,session,wedding:rupee},other);
+    const attribution = await db.query('select first_source,latest_source,campaign,content_code,latest_content from shaadi_growth.weddings where wedding_id=$1',[wedding]);
+    assert.deepEqual(attribution.rows[0],{first_source:'instagram',latest_source:'chatgpt',campaign:'sn30',content_code:'r01',latest_content:'c01'});
+    const otherAttribution = await db.query('select first_source,campaign,content_code from shaadi_growth.weddings where wedding_id=$1',[rupee]);
+    assert.deepEqual(otherAttribution.rows[0],{first_source:'unknown',campaign:null,content_code:null});
     await db.query("select set_config('test.who',$1,false)",[alice]);
     assert.equal((await db.query("select public.growth_discovery($1,'chatgpt') answer",[wedding])).rows[0].answer,'chatgpt');
     assert.equal((await db.query("select public.growth_discovery($1,'skipped') answer",[wedding])).rows[0].answer,'chatgpt');
@@ -120,6 +131,8 @@ test('growth ledger uses verified receipts, refunds, original currencies and own
     assert.equal(partial.daily[0].refunded,0);
     assert.equal(partial.sources.find(row=>row.currency_code==='USD').net,12000);
     assert.equal(partial.sources.find(row=>row.currency_code==='USD').source,'instagram');
+    assert.equal(partial.sources.find(row=>row.currency_code==='USD').content_code,'r01');
+    assert.match(growthCsv(partial,'sources'),/"instagram","r01"/);
     assert.equal(partial.sources.find(row=>row.currency_code==='INR').net,100000);
     assert.equal(partial.discovery.find(row=>row.answer==='chatgpt').paid,1);
     assert.equal(partial.sources.reduce((count,row)=>count+row.sessions,0),1);

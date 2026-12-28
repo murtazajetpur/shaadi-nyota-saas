@@ -1,15 +1,16 @@
 import { createHmac } from 'node:crypto';
 import { Pool } from 'pg';
+import growthCampaigns from '../src/data/growthCampaigns.json' with { type: 'json' };
 
 const uu = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const tx = /^txn_[a-z0-9]{26}$/;
 const publicEvents = new Set(['marketing_visit','demo_open','demo_reveal','use_style','create_click','plan_select','support_click']);
 const signedEvents = new Set(['signup_complete','draft_saved','checkout_start']);
 const allowed = {
-  source: ['chatgpt','claude','google','instagram','direct','partner','other'],
+  source: growthCampaigns.sources,
   medium: ['organic_social','organic','referral','ai','ai_search','social'],
   campaign: ['sn30'],
-  content: ['bio','palace_story','scroll_story','envelope_story','story','reel','pinned','profile','guide','launch'],
+  content: growthCampaigns.contentCodes,
   category: ['home','demo','guide'],
   style: ['envelope-opening','scroll-opening','palace-door-opening'],
   plan: ['basic','rsvp'],
@@ -17,7 +18,9 @@ const allowed = {
 };
 const value = (key, input) => allowed[key].includes(input) ? input : undefined;
 function evidence(input) {
-  const source = value('source', input?.source);
+  const inputSource = typeof input?.source === 'string' ? input.source.trim().toLowerCase() : '';
+  const aliases = growthCampaigns.sourceAliases;
+  const source = value('source', Object.hasOwn(aliases, inputSource) ? aliases[inputSource] : inputSource);
   if (!source) return undefined;
   return { source, medium: value('medium',input.medium), campaign: value('campaign',input.campaign), content: value('content',input.content) };
 }
