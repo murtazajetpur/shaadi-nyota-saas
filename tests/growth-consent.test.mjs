@@ -11,7 +11,11 @@ const code = ts.transpileModule(source.replaceAll('import.meta.env', 'testEnv'),
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function harness({ pathname = '/', origin = publicPages.siteOrigin, ready = 'true' } = {}) {
+function harness({
+  pathname = '/', origin = publicPages.siteOrigin, ready = 'true',
+  search = '?utm_source=instagram&utm_medium=organic_social&utm_campaign=sn30&utm_content=palace_story&secret=private-token',
+  referrer = 'https://chatgpt.com/private-conversation?secret=private-token',
+} = {}) {
   const storage = new Map();
   const requests = [];
   const scripts = [];
@@ -20,7 +24,7 @@ function harness({ pathname = '/', origin = publicPages.siteOrigin, ready = 'tru
     setItem: (key, value) => storage.set(key, value),
     removeItem: key => storage.delete(key),
   } };
-  const location = { origin, pathname, search: '?utm_source=instagram&utm_medium=organic_social&utm_campaign=sn30&utm_content=palace_story&secret=private-token' };
+  const location = { origin, pathname, search };
   const exports = {};
   runInNewContext(code, {
     exports, window, location, URL, URLSearchParams,
@@ -28,7 +32,7 @@ function harness({ pathname = '/', origin = publicPages.siteOrigin, ready = 'tru
     crypto: { randomUUID },
     testEnv: { PROD: true, VITE_GROWTH_PRODUCTION: 'true', VITE_GA4_MANUAL_EVENTS_READY: ready, VITE_GA4_MEASUREMENT_ID: 'G-9HDEC69BWC' },
     document: {
-      referrer: 'https://chatgpt.com/private-conversation?secret=private-token',
+      referrer,
       head: { append: script => scripts.push(script) },
       createElement: () => ({}),
       cookie: '_ga=abc',
@@ -57,7 +61,13 @@ test('GA4 and attribution honour consent, safe dimensions and public document bo
   assert.equal(h.scripts.length, 1);
   assert.equal(h.scripts[0].src, 'https://www.googletagmanager.com/gtag/js?id=G-9HDEC69BWC');
   const queue = h.window.dataLayer;
-  assert.equal(queue.find(args => args[0] === 'config')[2].send_page_view, false);
+  const boot = queue.slice(0, 4).map(args => args[0]);
+  assert.equal(boot.join(','), 'consent,set,config,js');
+  const config = queue.find(args => args[0] === 'config')[2];
+  assert.equal(config.send_page_view, false);
+  assert.equal(config.campaign_source, 'instagram');
+  assert.equal(config.campaign_medium, 'organic_social');
+  assert.equal(config.campaign_name, 'sn30');
   assert.equal(queue.filter(args => args[1] === 'page_view').length, 1);
   assert.equal(queue.find(args => args[1] === 'page_view')[2].page_referrer, 'https://chatgpt.com/');
   assert.doesNotMatch(JSON.stringify({ queue, requests: h.requests }), /private-token|private-conversation/);
@@ -91,5 +101,27 @@ test('preview and unverified Google stream settings cannot load the production t
     h.tracking.activateGrowthPage(page);
     assert.equal(h.scripts.length, 0);
     if (options.origin) assert.equal(h.requests.length, 0);
+  }
+});
+
+test('campaign and referrer evidence use allowlisted source, medium and context', () => {
+  for (const [input, source, medium, safeReferrer] of [
+    [{search:'?utm_source=Instagram&utm_campaign=sn30&experiment=private-token',referrer:''},'instagram','organic_social',publicPages.siteOrigin+'/'],
+    [{search:'',referrer:'https://www.google.co.uk/search?q=private-token'},'google','organic','https://www.google.com/'],
+    [{search:'',referrer:'https://chat.openai.com/private-token'},'chatgpt','referral','https://chatgpt.com/'],
+    [{search:'?utm_source=claude&utm_medium=ai',referrer:'https://claude.ai/private-token'},'claude','ai','https://claude.ai/'],
+    [{search:'?utm_source=other&utm_medium=referral',referrer:''},'other','referral',publicPages.siteOrigin+'/'],
+    [{search:'?utm_source=private-token',referrer:'https://chatgpt.com.evil.test/private-token'},'direct',undefined,publicPages.siteOrigin+'/'],
+    [{search:'',referrer:publicPages.siteOrigin+'/couple/invite/private-token'},'direct',undefined,publicPages.siteOrigin+'/'],
+  ]) {
+    const h = harness(input);
+    h.tracking.setGrowthConsent('granted');
+    h.tracking.activateGrowthPage({path:'/',title:'private-token',category:'home'});
+    const config = h.window.dataLayer.find(args=>args[0]==='config')[2];
+    assert.equal(h.requests[0].body.first.source,source);
+    assert.equal(h.requests[0].body.first.medium,medium);
+    assert.equal(config.page_referrer,safeReferrer);
+    assert.equal(config.page_title,publicPages.homeMetadata.title);
+    assert.doesNotMatch(JSON.stringify([h.requests,h.window.dataLayer]),/private-token/);
   }
 });

@@ -84,7 +84,12 @@ test('growth ledger uses verified receipts, refunds, original currencies and own
     const record=(payload,actor=null)=>db.query("select shaadi_growth.record_event($1,$2,$3,'USD') ok",[payload,actor,'a'.repeat(64)]);
     const publicVisit={event:'marketing_visit',journey,session,category:'demo',first:{source:'instagram',campaign:'sn30',content:'palace_story'}};
     await record(publicVisit);
-    await record({...publicVisit,first:{source:'direct'},latest:{source:'chatgpt'}});
+    // Returning from demo to homepage keeps the same buyer session.
+    await record({...publicVisit,category:'home',first:{source:'direct'},latest:{source:'chatgpt'}});
+    await record({...publicVisit,category:'home',first:{source:'direct'}});
+    await record({...publicVisit,event:'demo_open'});
+    await record({...publicVisit,event:'demo_open'});
+    await record({...publicVisit,event:'demo_reveal'});
     await record({event:'create_click',journey,session,category:'demo',style:'palace-door-opening'});
     assert.equal((await record({event:'draft_saved',journey,wedding},other)).rows[0].ok,false);
     await record({event:'signup_complete',journey,session},alice);
@@ -107,6 +112,7 @@ test('growth ledger uses verified receipts, refunds, original currencies and own
     await db.query("insert into shaadi_paddle_live.adjustments values('adj_part','txn_usd','refund','approved',1900,'USD',now())");
     const partial=await report();
     assert.equal(partial.daily[0].visits,1);
+    assert.equal(partial.daily[0].demos,1);
     assert.equal(partial.daily[0].creates,1);
     assert.equal(partial.daily[0].signups,1);
     assert.equal(partial.daily[0].checkouts,1);

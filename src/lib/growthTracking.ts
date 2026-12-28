@@ -1,4 +1,4 @@
-import { catalogueDemo, catalogueDemos, cleanPublicPath, siteOrigin } from './publicGrowthPages';
+import { catalogueDemo, catalogueDemos, cleanPublicPath, guidePage, homeMetadata, siteOrigin } from './publicGrowthPages';
 
 export type GrowthCategory = 'home' | 'guide' | 'demo';
 type PublicEvent = 'marketing_visit' | 'demo_open' | 'demo_reveal' | 'use_style' | 'create_click' | 'plan_select' | 'support_click';
@@ -56,6 +56,16 @@ export function setGrowthConsent(value: Exclude<Consent, null>) {
 const sources = ['chatgpt', 'claude', 'google', 'instagram', 'direct', 'partner', 'other'];
 const media = ['organic_social', 'organic', 'referral', 'ai', 'ai_search', 'social'];
 const contentCodes = ['bio', 'palace_story', 'scroll_story', 'envelope_story', 'story', 'reel', 'pinned', 'profile', 'guide', 'launch'];
+const defaultMedium: Record<string, string> = { instagram: 'organic_social', chatgpt: 'ai', claude: 'ai', google: 'organic' };
+function safeEvidence(evidence?: Evidence): Evidence | undefined {
+  if (!evidence || !sources.includes(evidence.source)) return undefined;
+  return {
+    source: evidence.source,
+    medium: media.includes(evidence.medium ?? '') ? evidence.medium : undefined,
+    campaign: evidence.campaign === 'sn30' ? evidence.campaign : undefined,
+    content: contentCodes.includes(evidence.content ?? '') ? evidence.content : undefined,
+  };
+}
 function referrerEvidence(referrer: string): { source: string; canonical: string; medium?: string } | null {
   let host: string;
   let path: string;
@@ -78,7 +88,10 @@ function referrerEvidence(referrer: string): { source: string; canonical: string
 function readJourney(): Journey | null {
   if (readGrowthConsent() !== 'granted') return null;
   const saved = read<Journey>(journeyKey);
-  return saved && saved.expiry > consentDate() ? saved : null;
+  if (!saved || saved.expiry <= consentDate()) return null;
+  const first = safeEvidence(saved.first);
+  if (!first) return null;
+  return { ...saved, first, latest: safeEvidence(saved.latest) };
 }
 function markSession(journey: Journey) {
   const now = consentDate();
@@ -96,7 +109,7 @@ function captureJourney() {
   const signal = referrerEvidence(document.referrer);
   const entry: Evidence = tagged ? {
     source,
-    medium: media.includes(medium) ? medium : undefined,
+    medium: media.includes(medium) ? medium : defaultMedium[source] ?? 'referral',
     campaign: query.get('utm_campaign') === 'sn30' ? 'sn30' : undefined,
     content: contentCodes.includes(code) ? code : undefined,
   } : signal ? { source: signal.source, medium: signal.medium ?? 'referral' } : { source: 'direct' };
@@ -124,9 +137,15 @@ function gaEvent(event: string, dimensions: Dimensions = {}) {
   if (!gaReady || location.origin !== siteOrigin || readGrowthConsent() !== 'granted' || !currentPage) return;
   const browser = window as GoogleWindow;
   const tag = tagId as string;
+  const signal = readJourney()?.latest;
   const safeContext = {
-    page_location: siteOrigin + currentPage.path, page_title: currentPage.title,
-    page_referrer: referrerEvidence(document.referrer)?.canonical ?? '',
+    page_location: siteOrigin + currentPage.path,
+    page_title: currentPage.title,
+    page_referrer: referrerEvidence(document.referrer)?.canonical ?? siteOrigin + '/',
+    campaign_source: signal?.source ?? '(direct)',
+    campaign_medium: signal?.medium ?? '(none)',
+    campaign_name: signal?.campaign ?? '(not set)',
+    campaign_content: signal?.content ?? '(not set)',
   };
   if (!gaInitialized) {
     gaInitialized = true;
@@ -135,16 +154,17 @@ function gaEvent(event: string, dimensions: Dimensions = {}) {
     // eslint-disable-next-line prefer-rest-params
     browser.gtag = function () { dataLayer.push(arguments); };
     browser.gtag('consent', 'default', { analytics_storage: 'granted', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
+    const settings = { send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false, ...safeContext };
+    // The tag can emit during bootstrap, before it handles a destination config.
+    browser.gtag('set', settings);
+    browser.gtag('config', tag, settings);
     browser.gtag('js', new Date());
-    browser.gtag('config', tag, { send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false, ...safeContext,
-      campaign_source: '(direct)', campaign_medium: '(none)', campaign_name: '(not set)', campaign_content: '(not set)' });
     const script = document.createElement('script');
     script.async = true;
     script.src = 'https://www.googletagmanager.com/gtag/js?id=' + tag;
     script.referrerPolicy = 'no-referrer';
     document.head.append(script);
   }
-  const signal = readJourney()?.latest;
   const { plan, style, placement } = dimensions;
   browser.gtag?.('event', event, {
     ...safeContext, send_to: tag, page_category: currentPage.category,
@@ -154,12 +174,20 @@ function gaEvent(event: string, dimensions: Dimensions = {}) {
     ...(signal?.campaign ? { safe_campaign: signal.campaign } : {}),
     ...(signal?.content ? { safe_content: signal.content } : {}),
     ...(signal?.source ? { safe_source: signal.source } : {}),
+    ...(signal?.medium ? { safe_medium: signal.medium } : {}),
   });
 }
 
 export function activateGrowthPage(page: { category: GrowthCategory; path: string; title: string }, restored = false) {
   if (!production || location.origin !== siteOrigin || cleanPublicPath(location.pathname) !== page.path) return;
-  currentPage = page;
+  const demo = catalogueDemo(page.path);
+  const guide = guidePage(page.path);
+  const allowed = page.path === '/' ? { category: 'home', title: homeMetadata.title }
+    : guide ? { category: 'guide', title: guide.title }
+    : demo ? { category: 'demo', title: demo.name + ' Demo | Shaadi Nyota' }
+    : null;
+  if (!allowed || allowed.category !== page.category) return;
+  currentPage = { path: page.path, category: page.category, title: allowed.title };
   if (restored) measured = false;
   const consent = readGrowthConsent();
   if (consent === 'granted') {
